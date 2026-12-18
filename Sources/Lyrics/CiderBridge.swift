@@ -21,8 +21,8 @@ final class CiderBridge: NowPlayingSource, @unchecked Sendable {
 
     private let session: URLSession = {
         let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 1.0
-        config.timeoutIntervalForResource = 1.5
+        config.timeoutIntervalForRequest = 1.5
+        config.timeoutIntervalForResource = 2.0
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         config.connectionProxyDictionary = [:] // localhost, never through a proxy
         return URLSession(configuration: config)
@@ -144,7 +144,7 @@ final class CiderBridge: NowPlayingSource, @unchecked Sendable {
             }
         }
         task.resume()
-        if done.wait(timeout: .now() + 2) == .timedOut {
+        if done.wait(timeout: .now() + 2.5) == .timedOut {
             task.cancel()
             return Reply(failure: fail(Self.apiOff, "Cider's API timed out"))
         }
