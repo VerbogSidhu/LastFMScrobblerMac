@@ -48,6 +48,17 @@ final class LyricsController: ObservableObject {
     /// Automatic mode this decides whether Music should take over from a paused Cider.
     private var musicSaysPlaying = false
     private var ciderPausedUntil = Date.distantPast
+    /// When Cider first gave a bad answer (error, or nothing loaded) in the current run
+    /// of bad answers. Short blips are ignored so the card doesn't clear and reload.
+    private var ciderBadSince: Date?
+    /// Consecutive "paused" answers from Cider while we think it's playing. Cider's
+    /// is-playing can blink false while buffering, so one answer isn't enough.
+    private var ciderPausedVotes = 0
+    /// How coarse Cider's reported position is. MusicKit JS hands back whole seconds,
+    /// so until a fractional value shows up we assume 1 s steps (see apply).
+    private var ciderPositionStep: TimeInterval = 1.0
+    /// How long Cider may misbehave before we believe it (or switch to Music).
+    private static let ciderGrace: TimeInterval = 3
     private var lastLoggedCiderError: Int?
     /// After a failed read, wait a few seconds before asking Music again, so a busy
     /// or stuck Music can't keep freezing the app once a second.
@@ -273,10 +284,14 @@ final class LyricsController: ObservableObject {
     private func shouldPreferMusic(over snapshot: PlayerSnapshot) -> Bool {
         guard bridge.isMusicRunning else { return false }
         if snapshot.errorCode == nil, snapshot.state == .playing { return false }
-        // Cider is paused on a song we're already showing: stay on it unless Music
-        // has started playing since.
-        if activeSourceID == "cider", snapshot.errorCode == nil, snapshot.track != nil, !musicSaysPlaying {
-            return false
+        // Already on Cider: only hand over when Music is actually playing, or Cider has
+        // been unusable for a few seconds. Switching on every blip made the lyrics
+        // flip between the two players.
+        if activeSourceID == "cider" {
+            if musicSaysPlaying { return true }
+            if snapshot.errorCode == nil, snapshot.track != nil { return false }
+            guard let since = ciderBadSince else { return false }
+            return Date().timeIntervalSince(since) > Self.ciderGrace
         }
         return true
     }
@@ -303,6 +318,12 @@ final class LyricsController: ObservableObject {
                 MainActor.assumeIsolated {
                     guard let self else { return }
                     self.pollInFlight = false
+                    let bad = snapshot.errorCode != nil || snapshot.track == nil
+                    if bad {
+                        if self.ciderBadSince == nil { self.ciderBadSince = Date() }
+                    } else {
+                        self.ciderBadSince = nil
+                    }
                     if fallBackToMusic, self.shouldPreferMusic(over: snapshot) {
                         self.pollMusic()
                         return
@@ -314,7 +335,19 @@ final class LyricsController: ObservableObject {
     }
 
     private func finishCiderPoll(_ snapshot: PlayerSnapshot, sampledAt: TimeInterval) {
+        let wasCider = activeSourceID == "cider"
         setActiveSource("cider")
+        // A short run of bad answers while a Cider song is showing: keep the song and
+        // keep the clock running rather than clearing the card and reloading lyrics.
+        if wasCider, track != nil, let since = ciderBadSince,
+           Date().timeIntervalSince(since) <= Self.ciderGrace {
+            if let code = snapshot.errorCode, code != lastLoggedCiderError {
+                LyricsLog.write("Cider blip \(code): \(snapshot.errorMessage ?? "no message"), keeping the song")
+                lastLoggedCiderError = code
+            }
+            updateIndex()
+            return
+        }
         if let code = snapshot.errorCode {
             if code != lastLoggedCiderError {
                 LyricsLog.write("Cider error \(code): \(snapshot.errorMessage ?? "no message")")
@@ -337,7 +370,21 @@ final class LyricsController: ObservableObject {
             LyricsLog.write("Reading position with \(snapshot.method)")
             lastLoggedMethod = snapshot.method
         }
-        apply(snapshot, sampledAt: sampledAt)
+        var snapshot = snapshot
+        // Debounce pauses: believe "paused" on the second answer in a row, unless it's
+        // a different song (then there's nothing to protect).
+        if snapshot.state == .paused, playback == .playing, snapshot.track?.key == track?.key {
+            ciderPausedVotes += 1
+            if ciderPausedVotes < 2 { snapshot.state = .playing }
+        } else {
+            ciderPausedVotes = 0
+        }
+        // Learn the position's resolution: one fractional value means it isn't whole seconds.
+        if snapshot.position.truncatingRemainder(dividingBy: 1) > 0.001, ciderPositionStep != 0.1 {
+            LyricsLog.write("Cider reports fractional positions")
+            ciderPositionStep = 0.1
+        }
+        apply(snapshot, sampledAt: sampledAt, positionStep: ciderPositionStep)
     }
 
     // MARK: - Apple Music polling
@@ -479,7 +526,11 @@ final class LyricsController: ObservableObject {
         apply(PlayerSnapshot(state: state, track: title.isEmpty ? nil : newTrack, position: position), sampledAt: LyricsClock.now)
     }
 
-    private func apply(_ snapshot: PlayerSnapshot, sampledAt: TimeInterval = LyricsClock.now) {
+    /// `positionStep`: how coarse the reported position is. 0 for Music (exact). For
+    /// Cider it's about 1 s: a reported 42 means "somewhere in 42.0 to 43.0", so the
+    /// clock is only corrected when it leaves that window. Snapping to every coarse
+    /// value used to drag the clock back and forth across line boundaries.
+    private func apply(_ snapshot: PlayerSnapshot, sampledAt: TimeInterval = LyricsClock.now, positionStep: TimeInterval = 0) {
         let isActive = snapshot.state == .playing || snapshot.state == .paused
         // Some readers only know the position; keep the song we already have.
         let resolvedTrack = snapshot.track ?? (isActive ? track : nil)
@@ -494,10 +545,37 @@ final class LyricsController: ObservableObject {
             track = newTrack
             hasSeenTrack = true
             trackOffset = settings.offset(for: newTrack.key)
-            anchorPosition = measuredPosition(snapshot, sampledAt: sampledAt)
+            anchorPosition = measuredPosition(snapshot, sampledAt: sampledAt) + positionStep / 2
             anchorTime = LyricsClock.now
             setPlayback(snapshot.state)
             loadLyrics(for: newTrack)
+        } else if positionStep > 0 {
+            let stateChanged = snapshot.state != playback
+            let low = measuredPosition(snapshot, sampledAt: sampledAt)
+            // Plus a little slack for Cider's own update lag (its value trails the music).
+            let high = low + positionStep + 0.25
+            let now = playbackPosition
+            if abs(now - low) > 2.5 && abs(now - high) > 2.5 {
+                // A real seek.
+                anchorPosition = low + positionStep / 2
+                anchorTime = LyricsClock.now
+            } else if now < low - 0.05 {
+                // Behind the window: catch up to its start.
+                anchorPosition = low
+                anchorTime = LyricsClock.now
+            } else if now > high + 0.05 {
+                // Ahead of the window: drop back to its end, no further.
+                anchorPosition = high
+                anchorTime = LyricsClock.now
+            } else if stateChanged {
+                // Play/pause inside the window: freeze or restart where we are.
+                anchorPosition = now
+                anchorTime = LyricsClock.now
+            }
+            if stateChanged { setPlayback(snapshot.state) }
+            if newTrack.duration > 0, track?.duration == 0 {
+                track = newTrack
+            }
         } else {
             let stateChanged = snapshot.state != playback
             let measured = measuredPosition(snapshot, sampledAt: sampledAt)
