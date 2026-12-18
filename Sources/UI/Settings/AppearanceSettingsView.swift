@@ -50,6 +50,8 @@ struct AppearanceSettingsView: View {
                                     }
                                 }
                                 .buttonStyle(.plain)
+                                .accessibilityLabel("\(name.capitalized) accent")
+                                .accessibilityAddTraits(appState.accentColorName == name ? .isSelected : [])
                             }
                         }
                     }
@@ -71,7 +73,8 @@ struct AppearanceSettingsView: View {
                                 .foregroundStyle(DS.Colors.textMuted)
                         }
                         Spacer()
-                        Toggle("", isOn: $showMenuBarCount)
+                        Toggle("Show scrobble count in the menu bar", isOn: $showMenuBarCount)
+                            .labelsHidden()
                             .toggleStyle(.switch)
                             .onChange(of: showMenuBarCount) { newValue in
                                 UserDefaults.standard.set(newValue, forKey: "menu_bar_show_count")
@@ -95,7 +98,8 @@ struct AppearanceSettingsView: View {
                                 .foregroundStyle(DS.Colors.textMuted)
                         }
                         Spacer()
-                        Toggle("", isOn: $showInDock)
+                        Toggle("Show in macOS Dock", isOn: $showInDock)
+                            .labelsHidden()
                             .toggleStyle(.switch)
                             .onChange(of: showInDock) { newValue in
                                 UserDefaults.standard.set(newValue, forKey: "show_in_dock")

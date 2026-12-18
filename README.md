@@ -1,79 +1,85 @@
-# LastFM Scrobbler for Mac
+# LastFM Scrobbler for Mac — V1.00
 
-ai slop readme below
-i used mimo v2.5 for like 99% of it and got gemini 3.8 flash to improve the ui a bunch and then 6.1 sol to fix a bunch of bugs
+A native macOS app that scrobbles Apple Music to Last.fm and shows your recent plays, top artists, albums, statistics, and reports, all built from the plays this Mac recorded.
 
-A native SwiftUI Last.fm dashboard and scrobbler for macOS. No Electron, no bloat — just a lightweight app that shows your Last.fm stats and scrobbles Apple Music tracks automatically.
+## What it does
 
-## Features
-
-- **Dashboard** — Recent tracks, top artists, top albums with artwork
-- **Auto-scrobbler** — Detects Apple Music playback and scrobbles to Last.fm automatically
-- **Now Playing** — Shows what's currently playing with a live progress indicator
-- **Artist Images** — Fetches and caches artist photos from Last.fm
-- **Minimal UI** — Clean, modern SwiftUI design that stays out of your way
+- Automatically scrobbles eligible Apple Music plays, with a persistent offline queue.
+- Shows the current track, matching artwork, playback controls, and scrobble progress.
+- Browses recent plays, top artists, top albums, listening statistics, and reports. These come from plays recorded on this Mac, so they work offline and can be lower than your Last.fm profile.
+- Supports manual scrobbles and shareable listening cards. Open any track on Last.fm to love it there.
+- Runs in the Dock or menu bar, with configurable accents and launch at login.
+- Stores the API secret and authorized session in macOS Keychain.
 
 ## Requirements
 
-- macOS 13+ (Ventura or later)
-- Apple Music app
-- A [Last.fm account](https://www.last.fm/join)
+- macOS 13 Ventura or later.
+- Apple Music for automatic playback detection.
+- A Last.fm account and your own [Last.fm API key and secret](https://www.last.fm/api/account/create). Last.fm now requires a Pro subscription to create a new API key; an existing key keeps scrobbling.
+- For building: Xcode or Command Line Tools with a compatible Swift compiler and macOS SDK. The tests use Swift Testing and require a newer toolchain/runtime than the app's macOS 13 deployment target.
 
-## Setup
+## Build and install
 
-### 1. Get a Last.fm API Key
-
-Register an app at [last.fm/api/account/create](https://www.last.fm/api/account/create) to get your API key and secret. You need the secret for scrobbling.
-
-### 2. Build
-
-```bash
-cd LastFMSwift
+```sh
+./scripts/test.sh
 ./scripts/build-app.sh
 ```
 
-Or open in Xcode and hit Build.
+The build script defaults to an optimized release build for the Mac's current architecture. It creates:
 
-### 3. Configure
+- `.build/LastFM.app`
+- `.build/LastFM-1.00-build100-<architecture>.zip`
+- Matching `.sha256` and `-build-info.txt` files.
 
-1. Open the app
-2. Click the gear icon in the sidebar
-3. Enter your Last.fm API key and API secret (the authorized account supplies your username)
-4. Click "Connect to Last.fm" and authorize in the browser window
-5. The scrobbler starts automatically once connected
+Copy `.build/LastFM.app` into Applications, then open it. A raw `swift build` executable is not a complete app bundle and does not include the Automation permission description or app icon.
 
-### 4. Install
+The default package is ad-hoc signed for local testing. It is not notarized. See the [release checklist](docs/release-v1.00.md) for distribution requirements and build options.
 
-Run `./scripts/build-app.sh`, then copy `.build/LastFM.app` to `/Applications/`. This creates the app bundle with its Automation permission description; `swift build` alone produces only an executable.
+## First launch
 
-On first playback detection, allow Last.fm to control Apple Music. If permission was denied, open System Settings → Privacy & Security → Automation and enable Apple Music for Last.fm. Credentials are migrated to macOS Keychain on launch. Pending offline plays remain on disk and are retried only for their authenticated account.
+1. Enter your API key and secret in the setup window.
+2. Continue to Last.fm, authorize the app in your browser, then return to finish connecting.
+3. Allow the app to control Apple Music when macOS asks. This permits playback detection and controls.
+4. Play a track in Apple Music. The dashboard and menu bar show the current track and progress.
+
+To change accounts or reconnect, open Settings → Account. If Apple Music access was denied, enable it in System Settings → Privacy & Security → Automation.
 
 ## Lyrics
 
 The app also shows the lyrics of whatever Apple Music is playing, one line at a time, in a see-through card pinned to the top-right corner of your screen (this used to be the separate Lyrics Overlay app). Turn it on or off from the menu bar popover, and adjust it in Settings > Lyrics. Lyrics come from `.lrc` files in `~/Music/Lyrics` first, then [LRCLIB](https://lrclib.net). The lyrics log is at `~/Library/Logs/LastFM-Lyrics.log`.
 
-## How Scrobbling Works
+## Daily use
 
-The app polls Apple Music every 5 seconds via AppleScript. When it detects a track has been playing for at least half its duration (or 4 minutes, whichever is less), it scrobbles to Last.fm. Tracks under 30 seconds are skipped.
+| Shortcut | Action |
+|---|---|
+| ⌘R | Refresh the lists and retry plays waiting in the offline queue |
+| ⌘N | Open the manual scrobbler |
+| ⌘1–⌘5 | Switch dashboard tabs |
+| ⌘, | Open Settings |
 
-## Project Structure
+The default scrobble threshold is half the track duration or four minutes, whichever comes first. Tracks lasting 30 seconds or less are skipped. Only observed listening time counts; seeking forward does not earn listening time. Pausing monitoring preserves the current play's submission state.
 
-```
+Eligible plays are saved before delivery. Temporary network failures remain queued for retry, scoped to the account that recorded them. Authentication failures require reconnecting the account. Keeping the app open allows its queue to retry.
+
+Settings → Advanced can export or clear local listening history. Clearing local history does not delete your Last.fm scrobbles or pending queue. Read the [data and privacy notes](docs/privacy.md) for storage and network details.
+
+## Development
+
+```text
 Sources/
-├── LastFMApp.swift          — App entry point
-├── ContentView.swift        — Main UI (sidebar + detail views)
-├── LastFMService.swift      — Last.fm API client (read-only)
-├── ScrobbleService.swift    — Last.fm scrobble/auth API
-├── ScrobbleMonitor.swift    — Polling engine + scrobble logic
-├── MusicDetector.swift      — AppleScript bridge to Apple Music
-├── Models.swift             — Data models
-└── ArtistImageService.swift — Image fetching + caching
+├── App/        App lifecycle, shared state, and navigation
+├── Core/       Playback monitoring, credentials, persistence, and caches
+├── Models/     Domain models, API responses, and listening reports
+├── Services/   Last.fm requests and artwork lookup
+└── UI/         Views, settings, reusable components, and design tokens
+Tests/          Isolated Swift Testing regression fixtures
+scripts/        Build, test, and packaging tools
 ```
 
-## License
+The test suite uses disposable fixtures; it does not submit real scrobbles or clear personal listening history. The [V1.00 checklist](docs/release-v1.00.md) records validation still required before public distribution.
 
-MIT
+## Credits and license
 
-## Regression checks
+Created by VerbogSidhu with AI-assisted development, including MiMo and Gemini. Built with SwiftUI, AppKit, and Apple Charts. Uses Last.fm for listening data, Apple Music artwork, and Deezer artwork fallbacks. This is an independent app, unaffiliated with Last.fm, Apple, or Deezer.
 
-Run `./scripts/test.sh` for the Swift Testing suite. It uses isolated fixtures and never submits real scrobbles or clears personal history. On Command Line Tools installations it supplies the bundled Testing framework path automatically.
+[MIT](LICENSE). Artwork and third-party service content remain subject to their respective owners' terms.

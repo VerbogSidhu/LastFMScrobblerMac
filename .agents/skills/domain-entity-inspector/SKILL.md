@@ -1,6 +1,6 @@
 ---
 name: domain-entity-inspector
-description: Patterns for in-app metadata inspection, modal sheets, Last.fm API drill-downs, manual scrobbling, and deep-linking into Apple Music and web.
+description: Patterns for in-app inspection from local plays, modal sheets, manual scrobbling, and deep-linking into Apple Music and web.
 ---
 
 # Domain Entity Inspector & Drill-Down Skill
@@ -47,20 +47,13 @@ Button {
 
 ---
 
-## 2. Last.fm Metadata Fetching & In-Memory TTL Caching
+## 2. Local Data (no Last.fm metadata)
 
-Last.fm methods `artist.getInfo` and `album.getInfo` provide rich biographical summaries, tracklists, listener counts, and tags.
-
-To prevent redundant API queries when switching views or re-inspecting:
-- Responses are stored in an in-memory TTL dictionary (`cache[cacheKey] = CacheEntry(data, Date())`) with a 60-second expiration window.
-- Raw HTML tags returned in Last.fm summaries (like `<a href="...">Read more on Last.fm</a>`) are automatically stripped:
-  ```swift
-  private func cleanSummary(_ html: String?) -> String {
-      guard let html = html, !html.isEmpty else { return "" }
-      return html.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
-          .trimmingCharacters(in: .whitespacesAndNewlines)
-  }
-  ```
+Last.fm no longer serves artist or album metadata to free API keys, so the inspector is built from stored plays only:
+- `ScrobbleStatsManager.artistDetail(name:)` / `albumDetail(artist:album:)` give your play count, top tracks (artist) or the album's played tracks under "Tracklist".
+- Run the queries in `Task.detached` and reload when `statsManager.revision` changes (`.task(id:)`).
+- Images come from `ResolvedMediaImage` / `ArtworkResolver` (Deezer, only for visible rows, deduplicated and rate limited).
+- "Open on Last.fm" URLs are built with `LastFMLinks` (everything but unreserved characters percent-encoded). No bios, tags or listener counts.
 
 ---
 
@@ -87,7 +80,6 @@ func manualScrobble(track: String, artist: String, album: String, timestamp: Dat
         self.scrobbleLog.insert(ScrobbleLogEntry(track: track, artist: artist, timestamp: timestamp), at: 0)
         self.statsManager?.recordScrobble(track: track, artist: artist, album: album)
         NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
-        NotificationCenter.default.post(name: .scrobbleDidComplete, object: nil)
     }
 }
 ```

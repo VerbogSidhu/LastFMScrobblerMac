@@ -36,6 +36,7 @@ struct SettingsContainer: View {
                     .foregroundStyle(DS.Colors.textPrimary)
                 Spacer()
                 Button("Done") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
                     .buttonStyle(.plain)
                     .foregroundStyle(DS.Colors.accent)
             }
@@ -89,6 +90,7 @@ struct SettingsContainer: View {
             )
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(selectedTab == tab ? .isSelected : [])
     }
 
     @ViewBuilder

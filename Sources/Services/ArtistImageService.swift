@@ -1,8 +1,8 @@
 import Foundation
 
-/// Fetches real artist images from Deezer API as a fallback when Last.fm
-/// only has placeholder images (the generic grey silhouette).
-/// URL mappings are persisted to disk so Deezer isn't hit on every launch.
+/// Fetches artist photos and album covers from the Deezer API (Last.fm no longer serves images to
+/// the app). Found URLs are persisted to disk so Deezer isn't hit on every launch; `ArtworkResolver`
+/// decides which lookups happen at all.
 /// Uses an actor to prevent concurrent dictionary write crashes.
 actor ArtistImageService {
     static let shared = ArtistImageService()
@@ -10,9 +10,6 @@ actor ArtistImageService {
     private let session = URLSession.shared
     private var cache: [String: String] = [:]  // artist name -> Deezer image URL
     private let cacheFile: URL
-    
-    // Last.fm's default placeholder image hash
-    private let placeholderHash = "2a96cbd8b46e442fc41c2b86b821562f"
     
     init() {
         let appSupport = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first!
@@ -23,12 +20,6 @@ actor ArtistImageService {
            let mapped = try? JSONDecoder().decode([String: String].self, from: data) {
             cache = mapped
         }
-    }
-    
-    /// Check if a URL is the Last.fm placeholder image.
-    nonisolated func isPlaceholder(_ url: String?) -> Bool {
-        guard let url = url else { return true }
-        return url.contains(placeholderHash) || url.isEmpty
     }
     
     /// Fetch a real artist image from Deezer. Returns the XL image URL.
@@ -107,57 +98,6 @@ actor ArtistImageService {
         return distinct.count == 1 ? distinct.first : nil
     }
 
-    /// Batch-fetch artist images. Returns a dictionary of artist name -> image URL.
-    /// Fetches in parallel for speed, with a concurrency limit to avoid overwhelming Deezer.
-    func fetchArtistImages(for artistNames: [String]) async -> [String: String] {
-        // Filter out already-cached names
-        let uncached = artistNames.filter { cache[$0] == nil }
-        
-        // Fetch uncached images in parallel (max 5 concurrent)
-        var results: [String: String] = [:]
-        
-        // First, add cached results
-        for name in artistNames {
-            if let cached = cache[name] {
-                results[name] = cached
-            }
-        }
-        
-        // Then fetch uncached in parallel with bounded concurrency
-        await withTaskGroup(of: (String, String?).self) { group in
-            var activeTasks = 0
-            var index = 0
-            
-            for name in uncached {
-                // Limit concurrent requests to 5
-                if activeTasks >= 5 {
-                    if let (fetchedName, fetchedURL) = await group.next() {
-                        if let url = fetchedURL {
-                            results[fetchedName] = url
-                        }
-                        activeTasks -= 1
-                    }
-                }
-                
-                group.addTask { [self] in
-                    let image = await self.fetchArtistImage(for: name)
-                    return (name, image)
-                }
-                activeTasks += 1
-                index += 1
-            }
-            
-            // Wait for remaining tasks
-            for await (fetchedName, fetchedURL) in group {
-                if let url = fetchedURL {
-                    results[fetchedName] = url
-                }
-            }
-        }
-        
-        return results
-    }
-    
     /// Clear persisted cache.
     func clearCache() {
         cache.removeAll()

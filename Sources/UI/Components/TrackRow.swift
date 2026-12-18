@@ -6,13 +6,17 @@ struct TrackRow: View {
     let track: RecentTrack
 
     @State private var isHovered = false
-    @State private var isLoved = false
     @State private var showCopiedAlert = false
 
     var body: some View {
         HStack(spacing: DS.Spacing.lg) {
             // Album art
-            MediaImage(url: track.imageURL, placeholder: "music.note", size: DS.Layout.trackRowHeight, cornerRadius: DS.Radius.sm)
+            if let url = track.imageURL {
+                MediaImage(url: url, placeholder: "music.note", size: DS.Layout.trackRowHeight, cornerRadius: DS.Radius.sm)
+            } else {
+                ResolvedMediaImage(request: .albumCover(artist: track.artist, album: track.album, track: track.name),
+                                   placeholder: "music.note", size: DS.Layout.trackRowHeight, cornerRadius: DS.Radius.sm)
+            }
 
             // Track info
             VStack(alignment: .leading, spacing: DS.Spacing.sm) {
@@ -68,19 +72,6 @@ struct TrackRow: View {
                     }
                     .buttonStyle(.plain)
                     .help("Share Track Card")
-
-                    // Love button
-                    Button {
-                        toggleLove()
-                    } label: {
-                        Image(systemName: isLoved ? "heart.fill" : "heart")
-                            .font(.system(size: 12))
-                            .foregroundStyle(isLoved ? DS.Colors.love : DS.Colors.textSecondary)
-                            .frame(width: 26, height: 26)
-                            .background(Color.white.opacity(0.08), in: Circle())
-                    }
-                    .buttonStyle(.plain)
-                    .help(isLoved ? "Unlove on Last.fm" : "Love on Last.fm")
 
                     // Open on Last.fm
                     Button {
@@ -158,12 +149,6 @@ struct TrackRow: View {
             }
 
             Button {
-                toggleLove()
-            } label: {
-                Label(isLoved ? "Unlove on Last.fm" : "Love on Last.fm", systemImage: isLoved ? "heart.slash" : "heart")
-            }
-
-            Button {
                 openOnLastFM()
             } label: {
                 Label("Open Track on Last.fm", systemImage: "safari")
@@ -199,30 +184,8 @@ struct TrackRow: View {
         }
     }
 
-    private func toggleLove() {
-        guard let sessionKey = appState.scrobbleMonitor.sessionKey else { return }
-        let shouldLove = !isLoved
-        Task {
-            do {
-                if shouldLove {
-                    try await appState.scrobbleService.loveTrack(track: track.name, artist: track.artist, sessionKey: sessionKey)
-                    await MainActor.run { isLoved = true }
-                } else {
-                    try await appState.scrobbleService.unloveTrack(track: track.name, artist: track.artist, sessionKey: sessionKey)
-                    await MainActor.run { isLoved = false }
-                }
-            } catch {
-                NSLog("[TrackRow] Love toggle error: %@", "\(error)")
-            }
-        }
-    }
-
     private func openOnLastFM() {
-        let artistEscaped = track.artist.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
-        let trackEscaped = track.name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
-        if let url = URL(string: "https://www.last.fm/music/\(artistEscaped)/_/\(trackEscaped)") {
-            NSWorkspace.shared.open(url)
-        }
+        if let url = LastFMLinks.track(artist: track.artist, track: track.name) { NSWorkspace.shared.open(url) }
     }
 
     private func openArtistOnLastFM() {
@@ -233,8 +196,7 @@ struct TrackRow: View {
     }
 
     private func searchInAppleMusic() {
-        let query = "\(track.artist) \(track.name)".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        if let url = URL(string: "music://music.apple.com/search?term=\(query)") {
+        if let url = AppleMusicLinks.search("\(track.artist) \(track.name)") {
             NSWorkspace.shared.open(url)
         }
     }

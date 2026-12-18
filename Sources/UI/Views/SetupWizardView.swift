@@ -323,7 +323,6 @@ struct SetupWizardView: View {
                     UserDefaults.standard.set(true, forKey: "lastfm_setup_complete")
                     // Start the monitor
                     appState.scrobbleMonitor.startMonitoring()
-                    NotificationCenter.default.post(name: .accountDidChange, object: nil)
                     // Load dashboard data
                     appState.loadAll()
                 }

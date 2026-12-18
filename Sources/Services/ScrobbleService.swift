@@ -93,13 +93,6 @@ final class ScrobbleService {
         return AuthenticatedSession(key: key, name: name)
     }
 
-    func getAuthenticatedUsername(sessionKey: String) async throws -> String {
-        let result = try await post("user.getInfo", parameters: ["sk": sessionKey])
-        guard let user = result.json["user"] as? [String: Any],
-              let name = user["name"] as? String, !name.isEmpty else { throw ScrobbleError.malformedResponse }
-        return name
-    }
-
     func getSession(token: String) async throws -> String {
         try await getAuthenticatedSession(token: token).key
     }
@@ -119,14 +112,6 @@ final class ScrobbleService {
             }
             throw ScrobbleError.malformedResponse
         }
-    }
-
-    func loveTrack(track: String, artist: String, sessionKey: String) async throws {
-        _ = try await post("track.love", parameters: ["sk": sessionKey, "track": track, "artist": artist])
-    }
-
-    func unloveTrack(track: String, artist: String, sessionKey: String) async throws {
-        _ = try await post("track.unlove", parameters: ["sk": sessionKey, "track": track, "artist": artist])
     }
 
     func updateNowPlaying(track: String, artist: String, album: String, duration: Int, sessionKey: String) async throws -> (Int, String) {
@@ -163,9 +148,16 @@ enum ScrobbleError: LocalizedError {
         }
     }
 
+    /// Last.fm answers error 33 for methods it now reserves for Pro-owned API keys.
+    /// It is a service policy, not a verdict on one play, so queued plays are kept.
+    var isProRequired: Bool {
+        if case .apiError(let code, _) = self { return code == 33 }
+        return false
+    }
+
     var isRetryable: Bool {
         switch self {
-        case .apiError(let code, _): return [11, 16, 29].contains(code)
+        case .apiError(let code, _): return [11, 16, 29, 33].contains(code)
         case .httpError(let code): return code == 408 || code == 429 || code >= 500
         case .malformedResponse: return true
         default: return false
@@ -176,6 +168,7 @@ enum ScrobbleError: LocalizedError {
         switch self {
         case .noToken: return "Last.fm did not provide an authorization token. Please try again."
         case .noSession: return "Last.fm has not authorized this session yet."
+        case .apiError(33, _): return "Last.fm now limits this feature to API keys owned by Pro subscribers."
         case .apiError(let code, let message): return "Last.fm error \(code): \(message)"
         case .invalidURL: return "The Last.fm address is invalid."
         case .notConfigured: return "Enter an API key and secret in Account settings, then connect to Last.fm."

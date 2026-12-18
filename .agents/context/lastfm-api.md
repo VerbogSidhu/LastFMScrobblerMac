@@ -8,7 +8,7 @@ This document describes the Last.fm Web Services 2.0 integration used by **LastF
 
 - **Base URL**: `https://ws.audioscrobbler.com/2.0/`
 - **Format**: JSON (`format=json`)
-- **Read-Only API Key**: `b5940532a8c9dfde75381c3060972a65` (publicly safe, stored in `Constants.swift`)
+- **No read-only key**: since 1 Dec 2026 Last.fm answers every method except the four below with error 33 ("Pro Required", HTTP 403). The app has no public read key and never calls a read method.
 - **Registered API Key & Secret**: Configured by user in UserDefaults (`lastfm_api_key`, `lastfm_api_secret`).
 - **Session Key**: Obtained through web authentication flow, stored in UserDefaults (`lastfm_session_key`).
 
@@ -27,7 +27,7 @@ This document describes the Last.fm Web Services 2.0 integration used by **LastF
 
 ## 3. MD5 Signature Generation Algorithm
 
-All authenticated POST requests (scrobble, love, unlove, updateNowPlaying, getSession) require an `api_sig` parameter generated as follows:
+All authenticated POST requests (scrobble, updateNowPlaying, getSession) require an `api_sig` parameter generated as follows:
 
 1. Collect all query/form parameters **excluding** `format` and `callback`.
 2. Sort parameters alphabetically by key name (ASCII sort).
@@ -53,28 +53,21 @@ func generateSignature(params: [String: String], secret: String) -> String {
 
 ---
 
-## 4. Primary API Methods
+## 4. API Methods (the only four)
 
 | Method | HTTP | Auth Required | Purpose |
 |---|---|---|---|
-| `user.getRecentTracks` | GET | No | Fetches recent scrobbles and current Now Playing track |
-| `user.getTopArtists` | GET | No | Fetches top artists for period (`7day`, `1month`, `3month`, etc.) |
-| `user.getTopAlbums` | GET | No | Fetches top albums for period |
-| `user.getTopTracks` | GET | No | Fetches top tracks for period |
-| `user.getInfo` | GET | No | Fetches user profile, total playcounts, registration date |
+| `auth.getToken` | GET | API key | Starts web authorization |
+| `auth.getSession` | POST | Yes (Signed) | Exchanges the authorized token for a session key and the account name |
 | `track.updateNowPlaying` | POST | Yes (Signed) | Broadcasts current playing track to Last.fm profile |
 | `track.scrobble` | POST | Yes (Signed) | Submits confirmed scrobble (track, artist, album, timestamp) |
-| `track.love` | POST | Yes (Signed) | Adds track to user's Loved Tracks |
-| `track.unlove` | POST | Yes (Signed) | Removes track from user's Loved Tracks |
-| `track.getInfo` | GET | No | Checks loved state (`userloved == "1"`) |
-| `artist.getInfo` | GET | No | Retrieves detailed artist bio, tags, listener/play counts, and image |
-| `album.getInfo` | GET | No | Retrieves album tracklist, release date, wiki summary, and cover art |
-| `artist.getTopTracks` | GET | No | Retrieves artist's top tracks ranked by popularity |
+
+Every other method (`user.*`, `artist.*`, `album.*`, `track.love`, `track.getInfo`, ...) requires a Pro-owned API key. Never add one. `ProRestrictionTests` fails when a method name outside this table appears in `Sources/`. All lists, stats, reports and the inspector read plays stored by `ScrobbleStatsManager`.
 
 ---
 
 ## 5. Rate Limiting & Error Handling
 
 - Last.fm allows up to **5 requests per second**.
-- Background refreshes of recent tracks are triggered only on scrobble or track change events, or every 30 seconds.
-- Menu bar statistic counts (`7day`, `1month`, `3month`) are throttled to update at most once every 5 minutes.
+- Scrobbles are delivered from the offline queue with bounded backoff. Error 33 is kept for retry like other transient errors.
+- Menu bar counts come from local plays and are recomputed on every change and once a minute.

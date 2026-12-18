@@ -5,70 +5,73 @@ struct SidebarView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            // Logo
-            HStack {
-                Image(systemName: "waveform.circle.fill")
-                    .font(.system(size: 32))
-                    .foregroundStyle(DS.Colors.accent.gradient)
-                Text("Last.fm")
-                    .font(DS.Fonts.heading(24))
-                    .foregroundStyle(DS.Colors.textPrimary)
-            }
-            .padding(.top, 24)
-            .padding(.bottom, 8)
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("Last.fm Scrobbler")
-
-            // User info card
-            if let user = appState.userInfo {
-                Card(padding: DS.Spacing.xl) {
-                    VStack(spacing: DS.Spacing.md) {
-                        MediaImage(url: user.imageURL, placeholder: "person.circle.fill", size: DS.Layout.avatarSize, cornerRadius: 40)
-                            .overlay(Circle().stroke(Color.white.opacity(0.1), lineWidth: 2))
-
-                        Text(user.realname ?? user.name)
-                            .font(DS.Fonts.body(16).weight(.semibold))
+            ScrollView {
+                VStack(spacing: 0) {
+                    // Logo
+                    HStack {
+                        Image(systemName: "waveform.circle.fill")
+                            .font(.system(size: 32))
+                            .foregroundStyle(appState.accentColor.gradient)
+                        Text("Last.fm")
+                            .font(DS.Fonts.heading(24))
                             .foregroundStyle(DS.Colors.textPrimary)
-
-                        Text("@\(user.name)")
-                            .font(DS.Fonts.caption())
-                            .foregroundStyle(DS.Colors.textTertiary)
-
-                        HStack(spacing: DS.Spacing.xl) {
-                            StatBadge(value: "\(user.playcount)", label: "Scrobbles")
-                            StatBadge(value: user.artistCount, label: "Artists")
-                            StatBadge(value: user.albumCount, label: "Albums")
-                        }
-                        .padding(.top, DS.Spacing.xs)
                     }
-                    .frame(maxWidth: .infinity)
-                }
-                .padding(.horizontal, DS.Spacing.xl)
-                .padding(.bottom, DS.Spacing.xl)
-            }
+                    .padding(.top, 24)
+                    .padding(.bottom, 8)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("Last.fm Scrobbler")
 
-            // Scrobbler status
-            ScrobblerStatusCard()
-                .padding(.horizontal, DS.Spacing.xl)
-                .padding(.bottom, DS.Spacing.xl)
+                    // User info card
+                    if appState.scrobbleMonitor.authStatus == .authenticated, !appState.accountName.isEmpty {
+                        Card(padding: DS.Spacing.xl) {
+                            VStack(spacing: DS.Spacing.md) {
+                                ProfileAvatarView(store: appState.profilePictures)
 
-            // Navigation
-            VStack(spacing: DS.Spacing.sm) {
-                ForEach(SidebarTab.allCases, id: \.self) { tab in
-                    SidebarButton(
-                        title: tab.rawValue,
-                        icon: iconForTab(tab),
-                        isSelected: appState.selectedTab == tab
-                    ) {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            appState.selectedTab = tab
+                                Text(appState.accountName)
+                                    .font(DS.Fonts.body(16).weight(.semibold))
+                                    .foregroundStyle(DS.Colors.textPrimary)
+
+                                Text("@\(appState.accountName)")
+                                    .font(DS.Fonts.caption())
+                                    .foregroundStyle(DS.Colors.textTertiary)
+
+                                HStack(spacing: DS.Spacing.xl) {
+                                    StatBadge(value: "\(appState.libraryTotals.plays)", label: "Scrobbles")
+                                    StatBadge(value: "\(appState.libraryTotals.uniqueArtists)", label: "Artists")
+                                    StatBadge(value: "\(appState.libraryTotals.uniqueAlbums)", label: "Albums")
+                                }
+                                .padding(.top, DS.Spacing.xs)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                        .padding(.horizontal, DS.Spacing.xl)
+                        .padding(.bottom, DS.Spacing.xl)
+                    }
+
+                    // Scrobbler status
+                    ScrobblerStatusCard()
+                        .padding(.horizontal, DS.Spacing.xl)
+                        .padding(.bottom, DS.Spacing.xl)
+
+                    // Navigation
+                    VStack(spacing: DS.Spacing.sm) {
+                        ForEach(SidebarTab.allCases, id: \.self) { tab in
+                            SidebarButton(
+                                title: tab.rawValue,
+                                icon: iconForTab(tab),
+                                isSelected: appState.selectedTab == tab
+                            ) {
+                                withAnimation(.easeInOut(duration: 0.2)) {
+                                    appState.selectedTab = tab
+                                }
+                            }
                         }
                     }
+                    .padding(.horizontal, DS.Spacing.xl)
                 }
+                .padding(.bottom, DS.Spacing.lg)
             }
-            .padding(.horizontal, DS.Spacing.xl)
-
-            Spacer()
+            .scrollIndicators(.hidden)
 
             // Bottom buttons
             HStack(spacing: DS.Spacing.md) {
@@ -76,15 +79,28 @@ struct SidebarView: View {
                     appState.showSettings = true
                 }
 
-                SecondaryButton(title: "Refresh", icon: appState.isLoading ? nil : "arrow.clockwise") {
-                    appState.loadAll()
+                if appState.isLoading {
+                    HStack(spacing: DS.Spacing.md) {
+                        ProgressView().controlSize(.small)
+                        Text("Refreshing…").font(DS.Fonts.caption(11))
+                    }
+                    .foregroundStyle(DS.Colors.textSecondary)
+                    .frame(maxWidth: .infinity)
+                    .accessibilityLabel("Refreshing library")
+                } else {
+                    SecondaryButton(title: "Refresh", icon: "arrow.clockwise") {
+                        appState.loadAll()
+                    }
                 }
             }
+            .padding(.top, DS.Spacing.md)
             .padding(.bottom, DS.Spacing.xl)
             .padding(.horizontal, DS.Spacing.xl)
         }
         .frame(width: DS.Layout.sidebarWidth)
         .background(.ultraThinMaterial)
+        .onAppear { appState.profilePictures.setAccount(appState.accountName) }
+        .onChange(of: appState.accountName) { appState.profilePictures.setAccount($0) }
         .sheet(isPresented: $appState.showSettings) {
             SettingsContainer()
                 .environmentObject(appState)

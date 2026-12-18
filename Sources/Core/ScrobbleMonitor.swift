@@ -2,6 +2,21 @@ import Foundation
 import SwiftUI
 import CryptoKit
 
+/// The monitor owns scheduling; the detector owns Apple Music integration.
+protocol MusicDetecting: Sendable {
+    var lastError: String? { get }
+    func getCurrentTrack() -> MusicTrackInfo?
+    func getArtwork(for track: MusicTrackInfo) -> String?
+    func getSoundVolume() -> Int
+    func playPause()
+    func nextTrack()
+    func previousTrack()
+    func setPlayerPosition(_ seconds: Double)
+    func setSoundVolume(_ volume: Int)
+}
+
+extension MusicDetector: MusicDetecting {}
+
 /// UI state is main-actor owned; all Apple Events execute on one serial queue.
 @MainActor
 final class ScrobbleMonitor: ObservableObject {
@@ -20,7 +35,6 @@ final class ScrobbleMonitor: ObservableObject {
     @Published private(set) var isPlaying = false
     @Published private(set) var isPaused = false
     @Published private(set) var queuedScrobbleCount = 0
-    @Published private(set) var isLoved = false
     @Published private(set) var soundVolume = 100
     @Published private(set) var authStatus: AuthStatus = .notAuthenticated
     @Published private(set) var authenticatedUsername: String?
@@ -36,7 +50,7 @@ final class ScrobbleMonitor: ObservableObject {
         let timestamp: Date
     }
     enum AuthStatus { case notAuthenticated, awaitingAuthorization, authenticated }
-    private let detector: MusicDetector
+    private let detector: any MusicDetecting
     private let credentials: CredentialStore
     private let offlineQueue: OfflineScrobbleQueue
     private let service: ScrobbleService
@@ -57,17 +71,19 @@ final class ScrobbleMonitor: ObservableObject {
     private var flushFailures = 0
     private var lastNowPlayingAttempt = Date.distantPast
     private var nextArtworkAttempt = Date.distantPast
-    private var busyLoving = false
-    private var identityTask: Task<Void, Never>?
-    private var identityVerified = false
-    private var nextIdentityCheck = Date.distantPast
-    private var queueAccount: String? {
-        if identityVerified { return authenticatedUsername }
-        guard let key = sessionKey else { return nil }
-        return "session:" + SHA256.hash(data: Data(key.utf8)).map { String(format: "%02x", $0) }.joined()
+    /// The account name Last.fm itself returned with this session (auth.getSession). Plays are
+    /// scoped to it. It is nil when the stored name's origin is unknown, e.g. a legacy
+    /// preference the user may have typed; plays then stay scoped to the session key's
+    /// fingerprint, which can only ever be delivered through that same session.
+    private var trustedUsername: String?
+    private var queueAccount: String? { trustedUsername ?? sessionScope }
+    private var sessionScope: String? { sessionKey.map(Self.scope(for:)) }
+
+    private static func scope(for sessionKey: String) -> String {
+        "session:" + SHA256.hash(data: Data(sessionKey.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    init(detector: MusicDetector = MusicDetector(), credentials: CredentialStore = .shared,
+    init(detector: any MusicDetecting = MusicDetector(), credentials: CredentialStore = .shared,
          queue: OfflineScrobbleQueue = OfflineScrobbleQueue(), service: ScrobbleService? = nil,
          defaults: UserDefaults = .standard) {
         self.detector = detector; self.credentials = credentials; offlineQueue = queue
@@ -86,15 +102,27 @@ final class ScrobbleMonitor: ObservableObject {
         do {
             try credentials.migrateLegacyDefaults()
             if !apiKey.isEmpty || !apiSecret.isEmpty { try credentials.saveCredentials(apiKey: apiKey, apiSecret: apiSecret) }
+            // No network check: Last.fm returns the account name together with the session key
+            // (auth.getSession), and CredentialStore keeps the two together.
             authenticatedUsername = credentials.username
-            authStatus = sessionKey != nil && service.isConfigured ? .authenticated : .notAuthenticated
-            if let username = authenticatedUsername { Constants.setUsername(username) }
+            trustedUsername = credentials.authenticatedUsername
+            let hasSession = sessionKey != nil
+            if hasSession && authenticatedUsername == nil {
+                // Without an account name queued plays cannot be tied to an account, so none are sent.
+                authStatus = .notAuthenticated
+                lastError = "Reconnect your Last.fm account in Settings to deliver your queued plays."
+            } else {
+                authStatus = hasSession && service.isConfigured ? .authenticated : .notAuthenticated
+            }
+            if let username = authenticatedUsername { defaults.set(username, forKey: "lastfm_username") }
             if authStatus == .authenticated, let scope = queueAccount {
+                // Plays parked under the session fingerprint belong to this account.
+                if let name = trustedUsername, let parked = sessionScope { try offlineQueue.rebind(from: parked, to: name) }
                 try offlineQueue.bindLegacyItems(to: scope)
-                verifyIdentity()
             }
             queuedScrobbleCount = offlineQueue.count
             if let error = offlineQueue.loadError { lastError = "Pending plays could not be loaded: \(error.localizedDescription)" }
+            flushOfflineQueue()
         } catch { lastError = error.localizedDescription; authStatus = .notAuthenticated }
     }
 
@@ -112,6 +140,7 @@ final class ScrobbleMonitor: ObservableObject {
     func authenticate() async {
         let attempt = UUID(); authorizationGeneration = attempt
         authStatus = .awaitingAuthorization; lastError = nil
+        let previousKey = sessionKey; let previousName = trustedUsername
         do {
             let token = try await service.getRequestToken()
             try Task.checkCancellation()
@@ -125,11 +154,17 @@ final class ScrobbleMonitor: ObservableObject {
                     guard authorizationGeneration == attempt else { return }
                     try credentials.saveSession(key: result.key, username: result.name)
                     authenticatedUsername = result.name
-                    identityVerified = true
-                    Constants.setUsername(result.name)
+                    trustedUsername = result.name
+                    defaults.set(result.name, forKey: "lastfm_username")
                     authStatus = .authenticated
+                    if let previousKey, previousKey == result.key {
+                        // The same key is the same account: carry its parked plays over to the name.
+                        try offlineQueue.rebind(from: Self.scope(for: previousKey), to: result.name)
+                        if let previousName { try offlineQueue.rebind(from: previousName, to: result.name) }
+                    }
                     try offlineQueue.bindLegacyItems(to: result.name)
-                    NotificationCenter.default.post(name: .accountDidChange, object: nil)
+                    queuedScrobbleCount = offlineQueue.count
+                    flushOfflineQueue()
                     return
                 } catch ScrobbleError.apiError(let code, _) where code == 14 { continue }
             }
@@ -143,13 +178,12 @@ final class ScrobbleMonitor: ObservableObject {
 
     func disconnect() {
         authorizationGeneration = UUID()
-        stopMonitoring(); flushTask?.cancel(); identityTask?.cancel(); playback.clear()
-        identityVerified = false
+        stopMonitoring(); flushTask?.cancel(); playback.clear()
+        trustedUsername = nil
         do {
             try credentials.clear()
             authenticatedUsername = nil; authStatus = .notAuthenticated
             lastError = nil
-            NotificationCenter.default.post(name: .accountDidChange, object: nil)
         } catch { lastError = error.localizedDescription }
     }
     func resetCredentials() {
@@ -253,11 +287,11 @@ final class ScrobbleMonitor: ObservableObject {
         if changed {
             trackGeneration = UUID(); pendingCurrentID = nil
             nowPlayingTask?.cancel(); artworkTask?.cancel()
-            currentAlbumArt = nil; isLoved = false; justScrobbled = false
+            currentAlbumArt = nil; justScrobbled = false
+            hasCurrentTrackScrobbled = false
             nextArtworkAttempt = .distantPast
             lastNowPlayingAttempt = .distantPast
             requestArtwork(info)
-            NotificationCenter.default.post(name: .trackDidChange, object: nil)
         }
         update(\.currentTrackName, info.name); update(\.currentArtist, info.artist); update(\.currentAlbumName, info.album)
         update(\.currentPosition, info.playerPosition); update(\.currentDuration, info.duration)
@@ -319,8 +353,6 @@ final class ScrobbleMonitor: ObservableObject {
                 try Task.checkCancellation()
                 guard token == trackGeneration, monitoring == monitorGeneration else { return }
                 _ = try await service.updateNowPlaying(track: info.name, artist: info.artist, album: info.album, duration: info.duration, sessionKey: key)
-                guard !Task.isCancelled, token == trackGeneration, monitoring == monitorGeneration else { return }
-                NotificationCenter.default.post(name: .nowPlayingDidUpdate, object: nil)
             } catch {
                 guard !Task.isCancelled, token == trackGeneration else { return }
                 handle(error)
@@ -336,38 +368,23 @@ final class ScrobbleMonitor: ObservableObject {
     }
     func loadOfflineQueue() { queuedScrobbleCount = offlineQueue.count }
 
-    private func verifyIdentity() {
-        guard !identityVerified, identityTask == nil, Date() >= nextIdentityCheck, let key = sessionKey else { return }
-        let scope = queueAccount
-        identityTask = Task {
-            defer { identityTask = nil }
-            do {
-                let owner = try await service.getAuthenticatedUsername(sessionKey: key)
-                guard !Task.isCancelled, key == sessionKey else { return }
-                try credentials.saveSession(key: key, username: owner)
-                if let scope { try offlineQueue.rebind(from: scope, to: owner) }
-                authenticatedUsername = owner; identityVerified = true; lastError = nil
-                Constants.setUsername(owner)
-                NotificationCenter.default.post(name: .accountDidChange, object: nil)
-                flushOfflineQueue()
-            } catch {
-                guard !Task.isCancelled else { return }
-                nextIdentityCheck = Date().addingTimeInterval(30)
-                handle(error)
-            }
-        }
+    /// A user-requested retry: skips the backoff wait that follows failed deliveries.
+    @discardableResult
+    func retryQueuedPlays() -> Task<Void, Never>? {
+        nextFlush = .distantPast
+        flushOfflineQueue()
+        return flushTask
     }
 
     func flushOfflineQueue() {
-        guard identityVerified else { verifyIdentity(); return }
         guard flushTask == nil, Date() >= nextFlush, authStatus == .authenticated,
-              let key = sessionKey, let account = authenticatedUsername else { return }
+              let key = sessionKey, let account = queueAccount else { return }
         let items = offlineQueue.items.filter { $0.account?.caseInsensitiveCompare(account) == .orderedSame }
         guard !items.isEmpty else { return }
         flushTask = Task {
             defer { flushTask = nil; queuedScrobbleCount = offlineQueue.count }
             for item in items {
-                guard !Task.isCancelled, key == sessionKey, authenticatedUsername == account else { return }
+                guard !Task.isCancelled, key == sessionKey, queueAccount == account else { return }
                 do {
                     try await service.scrobble(track: item.track, artist: item.artist, album: item.album,
                         duration: item.duration, timestamp: item.timestamp, sessionKey: key)
@@ -382,12 +399,13 @@ final class ScrobbleMonitor: ObservableObject {
                     if item.id == pendingCurrentID { hasCurrentTrackScrobbled = true; justScrobbled = true }
                     flushFailures = 0; nextFlush = .distantPast
                     lastError = nil
-                    NotificationCenter.default.post(name: .scrobbleDidComplete, object: nil)
                 } catch {
                     guard !Task.isCancelled else { return }
                     handle(error)
-                    if let failure = error as? ScrobbleError, !failure.isRetryable, !failure.isAuthenticationError {
+                    if let failure = error as? ScrobbleError, !failure.isRetryable, !failure.isAuthenticationError,
+                       !failure.isProRequired {
                         // An explicit rejection is final, never a successful local scrobble.
+                        // Pro-required (33) is a service policy: the play stays queued and is retried.
                         do { try offlineQueue.remove(id: item.id) }
                         catch { lastError = error.localizedDescription; return }
                         continue
@@ -413,7 +431,7 @@ final class ScrobbleMonitor: ObservableObject {
         debugLog = Array(debugLog.prefix(50))
     }
 
-    private func control(_ action: @escaping (MusicDetector) -> Void) {
+    private func control(_ action: @escaping (any MusicDetecting) -> Void) {
         let detector = detector
         pollQueue.async { action(detector) }
         Task {
@@ -431,27 +449,11 @@ final class ScrobbleMonitor: ObservableObject {
         control { $0.setPlayerPosition(position) }
     }
     func setVolume(_ volume: Int) { soundVolume = max(0, min(100, volume)); control { $0.setSoundVolume(volume) } }
-    func toggleLoveCurrentTrack() {
-        guard !busyLoving, let key = sessionKey, let info = playback.track else { return }
-        busyLoving = true
-        let token = trackGeneration; let loved = !isLoved
-        Task {
-            defer { busyLoving = false }
-            do {
-                if loved { try await service.loveTrack(track: info.name, artist: info.artist, sessionKey: key) }
-                else { try await service.unloveTrack(track: info.name, artist: info.artist, sessionKey: key) }
-                guard token == trackGeneration else { return }
-                isLoved = loved
-                NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
-            } catch { handle(error) }
-        }
-    }
     func manualScrobble(track: String, artist: String, album: String, timestamp: Date) async throws {
-        guard let key = sessionKey else { throw ScrobbleError.noSession }
+        guard authStatus == .authenticated, let key = sessionKey else { throw ScrobbleError.noSession }
         try await service.scrobble(track: track, artist: artist, album: album, duration: 180,
             timestamp: Int(timestamp.timeIntervalSince1970), sessionKey: key)
         statsManager?.recordScrobble(track: track, artist: artist, album: album, timestamp: timestamp)
         scrobbleLog.insert(ScrobbleLogEntry(track: track, artist: artist, timestamp: timestamp), at: 0)
-        NotificationCenter.default.post(name: .scrobbleDidComplete, object: nil)
     }
 }

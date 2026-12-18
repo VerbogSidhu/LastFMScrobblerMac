@@ -151,7 +151,7 @@ struct ManualScrobbleSheet: View {
                             ProgressView()
                                 .controlSize(.small)
                         }
-                        Text(isSubmitting ? "Submitting…" : "Scrobble Track")
+                        Text(success ? "Submitted" : (isSubmitting ? "Submitting…" : "Scrobble Track"))
                             .font(DS.Fonts.bodyMedium(13))
                     }
                     .foregroundStyle(.white)
@@ -163,7 +163,7 @@ struct ManualScrobbleSheet: View {
                     )
                 }
                 .buttonStyle(.plain)
-                .disabled(!canSubmit || isSubmitting)
+                .disabled(!canSubmit)
                 .keyboardShortcut(.defaultAction)
             }
         }
@@ -173,6 +173,7 @@ struct ManualScrobbleSheet: View {
     }
 
     private var canSubmit: Bool {
+        !isSubmitting && !success &&
         !trackTitle.trimmingCharacters(in: .whitespaces).isEmpty &&
         !artistName.trimmingCharacters(in: .whitespaces).isEmpty
     }

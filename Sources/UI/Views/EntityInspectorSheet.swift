@@ -1,19 +1,17 @@
 import SwiftUI
 import AppKit
 
-/// In-App Inspector modal displaying rich metadata, biographies, tracklists,
-/// listener playcounts, and tags for any Artist or Album.
+/// In-App Inspector modal displaying your plays, top tracks, and played tracks
+/// for any Artist or Album, from the plays stored on this Mac.
 struct EntityInspectorSheet: View {
     @EnvironmentObject var appState: AppState
     @Environment(\.dismiss) private var dismiss
 
     let entity: InspectorEntity
 
-    @State private var artistDetail: ArtistDetailInfo?
-    @State private var albumDetail: AlbumDetailInfo?
+    @State private var artistDetail: LocalArtistDetail?
+    @State private var albumDetail: LocalAlbumDetail?
     @State private var isLoading = true
-    @State private var errorMessage: String?
-    @State private var isBioExpanded = false
 
     var body: some View {
         VStack(spacing: 0) {
@@ -46,23 +44,9 @@ struct EntityInspectorSheet: View {
                 VStack(spacing: DS.Spacing.lg) {
                     ProgressView()
                         .scaleEffect(1.2)
-                    Text("Loading metadata from Last.fm…")
+                    Text("Loading…")
                         .font(DS.Fonts.caption(12))
                         .foregroundStyle(DS.Colors.textMuted)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if let error = errorMessage {
-                VStack(spacing: DS.Spacing.md) {
-                    Image(systemName: "exclamationmark.triangle")
-                        .font(.system(size: 32))
-                        .foregroundStyle(DS.Colors.warning)
-                    Text(error)
-                        .font(DS.Fonts.body(13))
-                        .foregroundStyle(DS.Colors.textSecondary)
-                    Button("Retry") {
-                        loadEntityData()
-                    }
-                    .buttonStyle(.bordered)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
@@ -88,6 +72,7 @@ struct EntityInspectorSheet: View {
         .onAppear {
             loadEntityData()
         }
+        .onChange(of: appState.statsManager.revision) { _ in loadEntityData() }
     }
 
     private var sheetTitle: String {
@@ -100,9 +85,9 @@ struct EntityInspectorSheet: View {
     // MARK: - Artist View
 
     @ViewBuilder
-    private func artistContent(_ artist: ArtistDetailInfo) -> some View {
+    private func artistContent(_ artist: LocalArtistDetail) -> some View {
         HStack(spacing: DS.Spacing.lg) {
-            MediaImage(url: artist.imageURL, placeholder: "person.fill", size: 100, cornerRadius: 50)
+            ResolvedMediaImage(request: .artistImage(artist.name), placeholder: "person.fill", size: 100, cornerRadius: 50)
                 .shadow(color: appState.accentColor.opacity(0.3), radius: 12)
 
             VStack(alignment: .leading, spacing: 4) {
@@ -111,24 +96,17 @@ struct EntityInspectorSheet: View {
                     .foregroundStyle(DS.Colors.textPrimary)
 
                 HStack(spacing: DS.Spacing.md) {
-                    metricBadge(label: "Listeners", value: formatCount(artist.listeners))
-                    metricBadge(label: "Scrobbles", value: formatCount(artist.playcount))
-                    if let userPlays = artist.userPlaycount, userPlays > 0 {
-                        metricBadge(label: "Your Scrobbles", value: "\(userPlays)", highlight: true)
+                    if artist.playcount > 0 {
+                        metricBadge(label: "Your Scrobbles", value: "\(artist.playcount)", highlight: true)
                     }
                 }
                 .padding(.top, 4)
             }
         }
 
-        // Tags
-        if !artist.tags.isEmpty {
-            tagsView(artist.tags)
-        }
-
         // Action Buttons
         HStack(spacing: DS.Spacing.md) {
-            if let url = artist.webURL {
+            if let url = LastFMLinks.artist(artist.name) {
                 Link(destination: url) {
                     HStack(spacing: 5) {
                         Image(systemName: "safari")
@@ -157,32 +135,6 @@ struct EntityInspectorSheet: View {
                 .background(Color.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
             }
             .buttonStyle(.plain)
-        }
-
-        // Bio
-        if !artist.bioSummary.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Biography")
-                    .font(DS.Fonts.subheading(13))
-                    .foregroundStyle(DS.Colors.textPrimary)
-
-                Text(artist.bioSummary)
-                    .font(DS.Fonts.body(12))
-                    .foregroundStyle(DS.Colors.textSecondary)
-                    .lineLimit(isBioExpanded ? nil : 4)
-
-                if artist.bioSummary.count > 250 {
-                    Button(isBioExpanded ? "Show Less" : "Read More") {
-                        withAnimation { isBioExpanded.toggle() }
-                    }
-                    .font(DS.Fonts.caption(11).weight(.semibold))
-                    .foregroundStyle(appState.accentColor)
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(DS.Colors.cardBackground, in: RoundedRectangle(cornerRadius: 10))
         }
 
         // Top Tracks
@@ -225,9 +177,10 @@ struct EntityInspectorSheet: View {
     // MARK: - Album View
 
     @ViewBuilder
-    private func albumContent(_ album: AlbumDetailInfo) -> some View {
+    private func albumContent(_ album: LocalAlbumDetail) -> some View {
         HStack(spacing: DS.Spacing.lg) {
-            MediaImage(url: album.imageURL, placeholder: "opticaldisc", size: 100, cornerRadius: 10)
+            ResolvedMediaImage(request: .albumCover(artist: album.artist, album: album.name, track: ""),
+                               placeholder: "opticaldisc", size: 100, cornerRadius: 10)
                 .shadow(color: appState.accentColor.opacity(0.3), radius: 12)
 
             VStack(alignment: .leading, spacing: 4) {
@@ -241,10 +194,8 @@ struct EntityInspectorSheet: View {
                     .foregroundStyle(appState.accentColor)
 
                 HStack(spacing: DS.Spacing.md) {
-                    metricBadge(label: "Listeners", value: formatCount(album.listeners))
-                    metricBadge(label: "Scrobbles", value: formatCount(album.playcount))
-                    if let userPlays = album.userPlaycount, userPlays > 0 {
-                        metricBadge(label: "Your Scrobbles", value: "\(userPlays)", highlight: true)
+                    if album.playcount > 0 {
+                        metricBadge(label: "Your Scrobbles", value: "\(album.playcount)", highlight: true)
                     }
                 }
                 .padding(.top, 4)
@@ -253,7 +204,7 @@ struct EntityInspectorSheet: View {
 
         // Action Buttons
         HStack(spacing: DS.Spacing.md) {
-            if let url = album.webURL {
+            if let url = LastFMLinks.album(artist: album.artist, album: album.name) {
                 Link(destination: url) {
                     HStack(spacing: 5) {
                         Image(systemName: "safari")
@@ -284,32 +235,6 @@ struct EntityInspectorSheet: View {
             .buttonStyle(.plain)
         }
 
-        // Wiki
-        if let wiki = album.wikiSummary, !wiki.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("About this Album")
-                    .font(DS.Fonts.subheading(13))
-                    .foregroundStyle(DS.Colors.textPrimary)
-
-                Text(wiki)
-                    .font(DS.Fonts.body(12))
-                    .foregroundStyle(DS.Colors.textSecondary)
-                    .lineLimit(isBioExpanded ? nil : 4)
-
-                if wiki.count > 250 {
-                    Button(isBioExpanded ? "Show Less" : "Read More") {
-                        withAnimation { isBioExpanded.toggle() }
-                    }
-                    .font(DS.Fonts.caption(11).weight(.semibold))
-                    .foregroundStyle(appState.accentColor)
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(14)
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .background(DS.Colors.cardBackground, in: RoundedRectangle(cornerRadius: 10))
-        }
-
         // Tracklist
         if !album.tracks.isEmpty {
             VStack(alignment: .leading, spacing: 8) {
@@ -324,9 +249,10 @@ struct EntityInspectorSheet: View {
                 }
 
                 VStack(spacing: 2) {
-                    ForEach(album.tracks) { track in
+                    ForEach(Array(album.tracks.enumerated()), id: \.offset) { index, track in
+                        let rank = index + 1
                         HStack(spacing: 12) {
-                            Text("\(track.rank)")
+                            Text("\(rank)")
                                 .font(DS.Fonts.mono(11))
                                 .foregroundStyle(DS.Colors.textMuted)
                                 .frame(width: 22, alignment: .center)
@@ -338,15 +264,13 @@ struct EntityInspectorSheet: View {
 
                             Spacer()
 
-                            if track.duration > 0 {
-                                Text(formatDuration(track.duration))
-                                    .font(DS.Fonts.mono(11))
-                                    .foregroundStyle(DS.Colors.textTertiary)
-                            }
+                            Text("\(formatCount(track.playcount)) plays")
+                                .font(DS.Fonts.caption(11))
+                                .foregroundStyle(DS.Colors.textTertiary)
                         }
                         .padding(.horizontal, 10)
                         .padding(.vertical, 5)
-                        .background(track.rank % 2 == 0 ? Color.white.opacity(0.02) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                        .background(rank % 2 == 0 ? Color.white.opacity(0.02) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
                     }
                 }
             }
@@ -371,55 +295,24 @@ struct EntityInspectorSheet: View {
         .background(Color.white.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
     }
 
-    private func tagsView(_ tags: [String]) -> some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                ForEach(tags.prefix(6), id: \.self) { tag in
-                    Text("#\(tag)")
-                        .font(DS.Fonts.caption(11))
-                        .foregroundStyle(DS.Colors.textSecondary)
-                        .padding(.horizontal, 8)
-                        .padding(.vertical, 3)
-                        .background(Color.white.opacity(0.06), in: Capsule())
-                }
-            }
-        }
-    }
-
     private func loadEntityData() {
-        isLoading = true
-        errorMessage = nil
-
+        let manager = appState.statsManager
+        let entity = entity
         Task {
-            do {
-                switch entity {
-                case .artist(let name):
-                    let detail = try await appState.service.getArtistInfo(artist: name, username: Constants.lastFMUsername)
-                    await MainActor.run {
-                        self.artistDetail = detail
-                        self.isLoading = false
-                    }
-                case .album(let artist, let album):
-                    let detail = try await appState.service.getAlbumInfo(artist: artist, album: album, username: Constants.lastFMUsername)
-                    await MainActor.run {
-                        self.albumDetail = detail
-                        self.isLoading = false
-                    }
-                }
-            } catch {
-                await MainActor.run {
-                    self.errorMessage = error.localizedDescription
-                    self.isLoading = false
-                }
+            switch entity {
+            case .artist(let name):
+                let detail = await Task.detached(priority: .userInitiated) { manager.artistDetail(name: name) }.value
+                artistDetail = detail
+            case .album(let artist, let album):
+                let detail = await Task.detached(priority: .userInitiated) { manager.albumDetail(artist: artist, album: album) }.value
+                albumDetail = detail
             }
+            isLoading = false
         }
     }
 
     private func searchInAppleMusic(query: String) {
-        if let encoded = query.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed),
-           let url = URL(string: "music://music.apple.com/search?term=\(encoded)") {
-            NSWorkspace.shared.open(url)
-        }
+        if let url = AppleMusicLinks.search(query) { NSWorkspace.shared.open(url) }
     }
 
     private func formatCount(_ count: Int) -> String {
@@ -430,11 +323,5 @@ struct EntityInspectorSheet: View {
         } else {
             return "\(count)"
         }
-    }
-
-    private func formatDuration(_ seconds: Int) -> String {
-        let mins = seconds / 60
-        let secs = seconds % 60
-        return String(format: "%d:%02d", mins, secs)
     }
 }

@@ -62,15 +62,11 @@ struct NowPlayingHeroView: View {
 
                     // Track & Artist Information
                     VStack(alignment: .leading, spacing: 3) {
-                        HStack(spacing: DS.Spacing.sm) {
-                            Text(track)
-                                .font(DS.Fonts.heading(16))
-                                .foregroundStyle(DS.Colors.textPrimary)
-                                .lineLimit(1)
-
-                            // Status badge
-                            statusBadge
-                        }
+                        Text(track)
+                            .font(DS.Fonts.heading(16))
+                            .foregroundStyle(DS.Colors.textPrimary)
+                            .lineLimit(2)
+                            .help(track)
 
                         HStack(spacing: 4) {
                             Button {
@@ -102,6 +98,8 @@ struct NowPlayingHeroView: View {
                                 .help("Inspect Album \(album)")
                             }
                         }
+
+                        statusBadge.padding(.top, DS.Spacing.xs)
 
                         // Playback Scrubber with Seeking & Scrobble Marker
                         VStack(spacing: 3) {
@@ -165,6 +163,19 @@ struct NowPlayingHeroView: View {
                                 )
                             }
                             .frame(height: 18)
+                            .accessibilityElement(children: .ignore)
+                            .accessibilityLabel("Playback position")
+                            .accessibilityValue("\(formatTime(monitor.currentPosition)) of \(formatTime(monitor.currentDuration))")
+                            .accessibilityHint("Adjust to seek by ten seconds")
+                            .accessibilityAdjustableAction { direction in
+                                let offset: Double
+                                switch direction {
+                                case .increment: offset = 10
+                                case .decrement: offset = -10
+                                @unknown default: return
+                                }
+                                monitor.seekTo(position: min(Double(monitor.currentDuration), max(0, Double(monitor.currentPosition) + offset)))
+                            }
                             .onHover { hovering in
                                 isScrubberHovered = hovering
                             }
@@ -187,24 +198,10 @@ struct NowPlayingHeroView: View {
                         }
                         .padding(.top, 2)
                     }
-
-                    Spacer(minLength: 12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
                     // Controls Section
                     HStack(spacing: 10) {
-                        // Love Button
-                        Button {
-                            monitor.toggleLoveCurrentTrack()
-                        } label: {
-                            Image(systemName: monitor.isLoved ? "heart.fill" : "heart")
-                                .font(.system(size: 13))
-                                .foregroundStyle(monitor.isLoved ? DS.Colors.love : DS.Colors.textSecondary)
-                                .frame(width: 30, height: 30)
-                                .background(Color.white.opacity(0.06), in: Circle())
-                        }
-                        .buttonStyle(.plain)
-                        .help(monitor.isLoved ? "Unlove track (⌘L)" : "Love track on Last.fm (⌘L)")
-
                         // Volume Popover Slider
                         Button {
                             showVolumePopover.toggle()
@@ -216,6 +213,7 @@ struct NowPlayingHeroView: View {
                                 .background(Color.white.opacity(0.06), in: Circle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Apple Music volume")
                         .help("Apple Music Volume")
                         .popover(isPresented: $showVolumePopover, arrowEdge: .bottom) {
                             HStack(spacing: 8) {
@@ -230,6 +228,8 @@ struct NowPlayingHeroView: View {
                                     in: 0...100
                                 )
                                 .frame(width: 110)
+                                .accessibilityLabel("Apple Music volume")
+                                .accessibilityValue("\(monitor.soundVolume) percent")
                                 Image(systemName: "speaker.wave.3.fill")
                                     .font(.system(size: 10))
                                     .foregroundStyle(DS.Colors.textMuted)
@@ -254,6 +254,7 @@ struct NowPlayingHeroView: View {
                                 .background(Color.white.opacity(0.06), in: Circle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Share now playing card")
                         .help("Share Now Playing Card")
 
                         // Previous Track
@@ -267,6 +268,7 @@ struct NowPlayingHeroView: View {
                                 .background(Color.white.opacity(0.06), in: Circle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Previous track")
                         .help("Previous Track")
 
                         // Play / Pause
@@ -280,6 +282,7 @@ struct NowPlayingHeroView: View {
                                 .background(Color.white.opacity(0.12), in: Circle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel(monitor.isPlaying ? "Pause playback" : "Play")
                         .help(monitor.isPlaying ? "Pause" : "Play")
 
                         // Next Track
@@ -293,6 +296,7 @@ struct NowPlayingHeroView: View {
                                 .background(Color.white.opacity(0.06), in: Circle())
                         }
                         .buttonStyle(.plain)
+                        .accessibilityLabel("Next track")
                         .help("Next Track")
                     }
                 }
@@ -341,7 +345,7 @@ struct NowPlayingHeroView: View {
             .padding(.vertical, 2)
             .background(Color.white.opacity(0.08), in: Capsule())
         } else if monitor.currentDuration > 0 && monitor.currentDuration <= 30 {
-            Text("<30s (No Scrobble)")
+            Text("Too short to scrobble")
                 .font(DS.Fonts.caption(9))
                 .foregroundStyle(DS.Colors.textMuted)
                 .padding(.horizontal, 6)

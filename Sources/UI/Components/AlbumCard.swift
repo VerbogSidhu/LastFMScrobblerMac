@@ -7,38 +7,43 @@ struct AlbumCard: View {
     @State private var isHovered = false
 
     var body: some View {
-        VStack(spacing: DS.Spacing.md) {
-            MediaImage(url: album.imageURL, placeholder: "square.stack.fill", size: DS.Layout.cardImageSize, cornerRadius: DS.Radius.lg)
-                .shadow(color: isHovered ? Color.black.opacity(0.3) : Color.clear, radius: 8, y: 4)
-
-            Text(album.name)
-                .font(DS.Fonts.body(12).weight(.semibold))
-                .foregroundStyle(DS.Colors.textPrimary)
-                .lineLimit(1)
-
-            Text(album.artist)
-                .font(DS.Fonts.caption(10))
-                .foregroundStyle(DS.Colors.textMuted)
-                .lineLimit(1)
-
-            Text("\(album.playcount) plays")
-                .font(DS.Fonts.caption(10))
-                .foregroundStyle(DS.Colors.textMuted.opacity(0.7))
-        }
-        .padding(DS.Spacing.lg)
-        .background(
-            RoundedRectangle(cornerRadius: DS.Radius.lg)
-                .fill(isHovered ? Color.white.opacity(0.06) : Color.white.opacity(0.02))
-                .overlay(
-                    RoundedRectangle(cornerRadius: DS.Radius.lg)
-                        .stroke(isHovered ? appState.accentColor.opacity(0.3) : Color.white.opacity(0.04), lineWidth: 1)
-                )
-        )
-        .contentShape(RoundedRectangle(cornerRadius: DS.Radius.lg))
-        .onTapGesture {
+        Button {
             appState.inspectorEntity = .album(artist: album.artist, album: album.name)
             NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
+        } label: {
+            VStack(spacing: DS.Spacing.md) {
+                ResolvedMediaImage(request: .albumCover(artist: album.artist, album: album.name, track: ""),
+                                   placeholder: "square.stack.fill", size: DS.Layout.cardImageSize, cornerRadius: DS.Radius.lg)
+                    .shadow(color: isHovered ? Color.black.opacity(0.3) : Color.clear, radius: 8, y: 4)
+
+                Text(album.name)
+                    .font(DS.Fonts.body(12).weight(.semibold))
+                    .foregroundStyle(DS.Colors.textPrimary)
+                    .lineLimit(1)
+
+                Text(album.artist)
+                    .font(DS.Fonts.caption(10))
+                    .foregroundStyle(DS.Colors.textMuted)
+                    .lineLimit(1)
+
+                Text("\(album.playcount) plays")
+                    .font(DS.Fonts.caption(10))
+                    .foregroundStyle(DS.Colors.textMuted.opacity(0.7))
+            }
+            .frame(maxWidth: .infinity)
+            .padding(DS.Spacing.lg)
+            .background(
+                RoundedRectangle(cornerRadius: DS.Radius.lg)
+                    .fill(isHovered ? Color.white.opacity(0.06) : Color.white.opacity(0.02))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: DS.Radius.lg)
+                            .stroke(isHovered ? appState.accentColor.opacity(0.3) : Color.white.opacity(0.04), lineWidth: 1)
+                    )
+            )
+            .contentShape(RoundedRectangle(cornerRadius: DS.Radius.lg))
         }
+        .buttonStyle(.plain)
+        .help("Inspect album")
         .onHover { hovering in
             withAnimation(.easeInOut(duration: 0.15)) {
                 isHovered = hovering
@@ -85,16 +90,11 @@ struct AlbumCard: View {
     }
 
     private func openAlbumOnLastFM() {
-        let artistEscaped = album.artist.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
-        let albumEscaped = album.name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? ""
-        if let url = URL(string: "https://www.last.fm/music/\(artistEscaped)/\(albumEscaped)") {
-            NSWorkspace.shared.open(url)
-        }
+        if let url = LastFMLinks.album(artist: album.artist, album: album.name) { NSWorkspace.shared.open(url) }
     }
 
     private func searchInAppleMusic() {
-        let query = "\(album.artist) \(album.name)".addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? ""
-        if let url = URL(string: "music://music.apple.com/search?term=\(query)") {
+        if let url = AppleMusicLinks.search("\(album.artist) \(album.name)") {
             NSWorkspace.shared.open(url)
         }
     }

@@ -1,67 +1,82 @@
 import SwiftUI
 import Combine
 
+/// Everything on screen comes from plays stored on this Mac (`ScrobbleStatsManager`), because
+/// Last.fm now answers every read method for non-Pro API keys with an error. Only scrobbling and
+/// now-playing updates still talk to Last.fm, through `ScrobbleMonitor`.
 @MainActor
 final class AppState: ObservableObject {
-    @Published var recentTracks: [RecentTrack] = []
-    @Published var topArtists: [TopArtist] = []
-    @Published var topAlbums: [TopAlbum] = []
-    @Published var topTracks: [TopTrack] = []
-    @Published var userInfo: UserInfo?
+    /// How many of the newest local plays the Recent tab shows.
+    static let recentLimit = 20
+
+    @Published private(set) var recentTracks: [RecentTrack] = []
+    @Published private(set) var libraryTotals = LibraryTotals(plays: 0, uniqueArtists: 0, uniqueAlbums: 0, uniqueTracks: 0, earliest: nil)
     @Published var selectedTab: SidebarTab = .recent
-    @Published var isLoading = false
-    @Published var errorMessage: String?
     @Published var accentColorName = UserDefaults.standard.string(forKey: "accent_color") ?? "red"
-    @Published var menuBarTodayCount = 0
-    @Published var menuBarWeekCount = 0
-    @Published var menuBarMonthCount = 0
     @Published var inspectorEntity: InspectorEntity?
     @Published var showManualScrobble = false
     @Published var showShareCard = false
     @Published var showSettings = false
+    /// True only while a refresh is running.
+    @Published private(set) var isLoading = false
+    /// Increases on every manual refresh, so open screens re-run their local queries.
+    @Published private(set) var refreshGeneration = 0
 
-    let scrobbleMonitor = ScrobbleMonitor()
-    let statsManager = ScrobbleStatsManager()
-    let service = LastFMService()
-    let scrobbleService = ScrobbleService()
+    let scrobbleMonitor: ScrobbleMonitor
+    let statsManager: ScrobbleStatsManager
+    /// The picture the user chose for the connected account (Last.fm no longer provides one).
+    let profilePictures: ProfilePictureStore
+    private let openURL: (URL) -> Void
     /// The floating lyrics card (formerly the separate Lyrics Overlay app).
     let lyricsSettings: OverlaySettings
     let lyrics: LyricsController
     private var lyricsPanel: PanelController?
     private var subscriptions = Set<AnyCancellable>()
     private var refreshTimer: Timer?
-    private var loadTask: Task<Void, Never>?
-    private var recentTask: Task<Void, Never>?
-    private var countsTask: Task<Void, Never>?
+    private var totalsTask: Task<Void, Never>?
+    /// Plays hidden from the Recent list this session. Nothing is deleted from the stored history.
+    private var hiddenRecordIDs = Set<UUID>()
     private var started = false
-    private var accountGeneration = UUID()
-    private var loadGeneration = UUID()
 
     var accentColor: Color { DS.Colors.color(for: accentColorName) }
 
-    init() {
-        let settings = OverlaySettings()
-        lyricsSettings = settings
-        lyrics = LyricsController(settings: settings)
-        scrobbleMonitor.statsManager = statsManager
-        scrobbleMonitor.objectWillChange
+    /// The menu bar and its popover read these straight from the store; they are refreshed when plays
+    /// change and by the one-minute tick, so "Today" rolls over at midnight.
+    var menuBarTodayCount: Int { statsManager.todayCount }
+    var menuBarWeekCount: Int { statsManager.weekCount }
+    var menuBarMonthCount: Int { statsManager.monthCount }
+
+    /// Tests pass isolated instances; the app uses the defaults.
+    init(scrobbleMonitor: ScrobbleMonitor? = nil,
+         statsManager: ScrobbleStatsManager? = nil,
+         profilePictures: ProfilePictureStore? = nil,
+         openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }) {
+        let monitor = scrobbleMonitor ?? ScrobbleMonitor()
+        let stats = statsManager ?? ScrobbleStatsManager()
+        self.scrobbleMonitor = monitor
+        self.statsManager = stats
+        self.profilePictures = profilePictures ?? ProfilePictureStore()
+        self.openURL = openURL
+        let lyricsSettings = OverlaySettings()
+        self.lyricsSettings = lyricsSettings
+        lyrics = LyricsController(settings: lyricsSettings)
+        monitor.statsManager = stats
+        // The monitor changes about every five seconds while playing; nothing here is recomputed for that.
+        monitor.objectWillChange
             .debounce(for: .milliseconds(16), scheduler: DispatchQueue.main)
             .receive(on: DispatchQueue.main)
             .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &subscriptions)
-        for name in [Notification.Name.scrobbleDidComplete, .trackDidChange, .nowPlayingDidUpdate] {
-            NotificationCenter.default.publisher(for: name)
-                .receive(on: DispatchQueue.main)
-                .sink { [weak self] _ in
-                    self?.service.invalidateCache()
-                    self?.refreshRecentTracks()
-                    if name == .scrobbleDidComplete { self?.refreshCounts() }
-                }.store(in: &subscriptions)
-        }
-        NotificationCenter.default.publisher(for: .accountDidChange)
+        stats.objectWillChange
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in self?.accountChanged() }
+            .sink { [weak self] _ in self?.objectWillChange.send() }
             .store(in: &subscriptions)
+        // `revision` is assigned after the stored plays change, so the queries below see the new data.
+        stats.$revision
+            .dropFirst()
+            .sink { [weak self] _ in self?.reloadLocalData() }
+            .store(in: &subscriptions)
+        reloadLocalData()
     }
 
     deinit { refreshTimer?.invalidate() }
@@ -76,13 +91,11 @@ final class AppState: ObservableObject {
             scrobbleMonitor.startMonitoring()
         }
         startLyrics()
-        loadAll()
-        refreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
-            Task { @MainActor in
-                self?.refreshRecentTracks()
-                self?.refreshCounts()
-            }
+        let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.statsManager.refreshCounts() }
         }
+        RunLoop.main.add(timer, forMode: .common)
+        refreshTimer = timer
     }
 
     /// The overlay keeps its own fast Apple Music reader (twice a second) because
@@ -98,93 +111,52 @@ final class AppState: ObservableObject {
         UserDefaults.standard.set(name, forKey: "accent_color")
     }
 
-    private func accountChanged() {
-        accountGeneration = UUID()
-        loadTask?.cancel(); recentTask?.cancel(); countsTask?.cancel()
-        recentTracks = []; topArtists = []; topAlbums = []; topTracks = []; userInfo = nil
-        menuBarTodayCount = 0; menuBarWeekCount = 0; menuBarMonthCount = 0
-        service.invalidateCache()
-        loadAll()
+    /// Reads the newest plays now and the library totals in the background.
+    @discardableResult
+    func reloadLocalData() -> Task<Void, Never> {
+        // Hidden plays are skipped, so ask for enough extra rows to still fill the list.
+        let records = statsManager.recentRecords(limit: Self.recentLimit + hiddenRecordIDs.count)
+        recentTracks = records.filter { !hiddenRecordIDs.contains($0.id) }.prefix(Self.recentLimit).map(RecentTrack.init(record:))
+        return reloadLibraryTotals()
     }
 
-    func refreshRecentTracks() {
-        let username = Constants.lastFMUsername
-        guard !username.isEmpty else { return }
-        recentTask?.cancel()
-        let generation = accountGeneration
-        recentTask = Task {
-            do {
-                let result = try await service.getRecentTracks(username: username, limit: 20, forceRefresh: true)
-                guard !Task.isCancelled, generation == accountGeneration else { return }
-                recentTracks = result.tracks
-            } catch is CancellationError { }
-            catch { if !Task.isCancelled { errorMessage = error.localizedDescription } }
+    @discardableResult
+    func reloadLibraryTotals() -> Task<Void, Never> {
+        totalsTask?.cancel()
+        let manager = statsManager
+        let task = Task { [weak self] in
+            let totals = await Task.detached(priority: .utility) { manager.libraryTotals() }.value
+            guard !Task.isCancelled else { return }
+            self?.libraryTotals = totals
         }
+        totalsTask = task
+        return task
     }
 
-    func refreshCounts() {
-        let username = Constants.lastFMUsername
-        guard !username.isEmpty else { return }
-        countsTask?.cancel()
-        let generation = accountGeneration
-        let now = Date()
-        let calendar = Calendar.current
-        let day = calendar.startOfDay(for: now)
-        let week = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? day
-        let month = calendar.dateInterval(of: .month, for: now)?.start ?? day
-        countsTask = Task {
-            do {
-                async let today = service.getScrobbleCount(username: username, from: day, to: now)
-                async let weekly = service.getScrobbleCount(username: username, from: week, to: now)
-                async let monthly = service.getScrobbleCount(username: username, from: month, to: now)
-                let values = try await (today, weekly, monthly)
-                guard !Task.isCancelled, generation == accountGeneration else { return }
-                menuBarTodayCount = values.0
-                menuBarWeekCount = values.1
-                menuBarMonthCount = values.2
-            } catch { if !Task.isCancelled { errorMessage = error.localizedDescription } }
-        }
-    }
-
-    /// A deliberate refresh invalidates cache and refreshes the visible independent view.
+    /// The refresh button and ⌘R: reloads the local views and counts, and retries plays waiting in the
+    /// offline queue. `isLoading` is true only until that work has finished.
     func loadAll() {
-        loadTask?.cancel()
-        service.invalidateCache()
-        NotificationCenter.default.post(name: .dashboardDidRefresh, object: nil)
-        let username = Constants.lastFMUsername
-        guard !username.isEmpty else { isLoading = false; return }
+        guard !isLoading else { return }
         isLoading = true
-        let request = UUID()
-        loadGeneration = request
-        errorMessage = nil
-        let generation = accountGeneration
-        refreshCounts()
-        loadTask = Task {
-            defer { if generation == accountGeneration, request == loadGeneration { isLoading = false } }
-            do {
-                async let recent = service.getRecentTracks(username: username, limit: 20, forceRefresh: true)
-                async let artists = service.getTopArtists(username: username, limit: 12)
-                async let albums = service.getTopAlbums(username: username, limit: 12)
-                async let tracks = service.getTopTracks(username: username, limit: 12)
-                async let user = service.getUserInfo(username: username)
-                let result = try await (recent, artists, albums, tracks, user)
-                guard !Task.isCancelled, generation == accountGeneration else { return }
-                recentTracks = result.0.tracks
-                topArtists = result.1
-                topAlbums = result.2
-                topTracks = result.3
-                userInfo = result.4
-            } catch { if !Task.isCancelled, generation == accountGeneration { errorMessage = error.localizedDescription } }
+        refreshGeneration &+= 1
+        statsManager.refreshCounts()
+        let totals = reloadLocalData()
+        let delivery = scrobbleMonitor.retryQueuedPlays()
+        Task { [weak self] in
+            await totals.value
+            await delivery?.value
+            self?.isLoading = false
         }
     }
 
-    func loadTab(_ tab: SidebarTab) { refreshTab(tab) }
-    func refreshTab(_ tab: SidebarTab) { loadAll() }
-
+    /// Hides one play from the Recent list for this session and opens the Last.fm library page, where
+    /// the play can be deleted. The play stays in the history stored on this Mac.
     func removeRecentTrack(id: UUID, openLibraryWeb: Bool = true) {
+        hiddenRecordIDs.insert(id)
         recentTracks.removeAll { $0.id == id }
-        if openLibraryWeb, let url = URL(string: "https://www.last.fm/user/\(Constants.lastFMUsername)/library") {
-            NSWorkspace.shared.open(url)
-        }
+        if openLibraryWeb, let url = LastFMLinks.library(username: accountName) { openURL(url) }
     }
+
+    /// The account Last.fm authenticated, or empty when not connected.
+    var accountName: String { scrobbleMonitor.authenticatedUsername ?? "" }
 }

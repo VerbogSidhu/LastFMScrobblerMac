@@ -30,7 +30,6 @@ enum DS {
         static let error = Color.red
         static let warning = Color.orange
         static let info = Color.blue
-        static let love = Color.pink
 
         // Surfaces
         static let background = Color.black.opacity(0.02)

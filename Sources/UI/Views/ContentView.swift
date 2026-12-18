@@ -22,6 +22,7 @@ struct ContentView: View {
         .background(Color(red: 0.06, green: 0.06, blue: 0.08))
         .sheet(item: $appState.inspectorEntity) { entity in
             EntityInspectorSheet(entity: entity)
+                .id(entity.id)
                 .environmentObject(appState)
         }
         .sheet(isPresented: $appState.showManualScrobble) {
@@ -40,39 +41,6 @@ struct ContentView: View {
         .sheet(isPresented: Binding(get: { !setupComplete }, set: { if !$0 { setupComplete = true } })) {
             SetupWizardView().environmentObject(appState).interactiveDismissDisabled()
         }
-        // Global Keyboard Shortcuts
-        .background(
-            Group {
-                Button("") {
-                    appState.scrobbleMonitor.toggleLoveCurrentTrack()
-                }
-                .keyboardShortcut("l", modifiers: [.command])
-
-                Button("") {
-                    appState.showManualScrobble = true
-                }
-                .keyboardShortcut("n", modifiers: [.command])
-
-                Button("") {
-                    appState.loadAll()
-                    NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
-                }
-                .keyboardShortcut("r", modifiers: [.command])
-
-                Button("") { appState.selectedTab = .recent }
-                    .keyboardShortcut("1", modifiers: [.command])
-                Button("") { appState.selectedTab = .artists }
-                    .keyboardShortcut("2", modifiers: [.command])
-                Button("") { appState.selectedTab = .albums }
-                    .keyboardShortcut("3", modifiers: [.command])
-                Button("") { appState.selectedTab = .stats }
-                    .keyboardShortcut("4", modifiers: [.command])
-                Button("") { appState.selectedTab = .reports }
-                    .keyboardShortcut("5", modifiers: [.command])
-            }
-            .opacity(0)
-            .allowsHitTesting(false)
-        )
         .onAppear { appState.startup() }
     }
 }
@@ -92,13 +60,6 @@ struct MainContentView: View {
 
                 Spacer()
 
-                if let error = appState.errorMessage {
-                    Text(error)
-                        .font(DS.Fonts.caption(11))
-                        .foregroundStyle(DS.Colors.error.opacity(0.8))
-                        .padding(.leading, 8)
-                }
-
                 HStack(spacing: 8) {
                     // Manual Scrobble Button
                     Button {
@@ -117,21 +78,29 @@ struct MainContentView: View {
                         .background(appState.accentColor, in: RoundedRectangle(cornerRadius: 6))
                     }
                     .buttonStyle(.plain)
+                    .disabled(appState.scrobbleMonitor.authStatus != .authenticated)
                     .help("Manual Scrobble (⌘N)")
 
                     // Refresh Button
                     Button {
-                        appState.refreshRecentTracks()
-                        appState.refreshTab(appState.selectedTab)
+                        appState.loadAll()
                         NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
                     } label: {
-                        Image(systemName: "arrow.clockwise")
-                            .font(.system(size: 12))
-                            .foregroundStyle(DS.Colors.textSecondary)
-                            .frame(width: 26, height: 26)
-                            .background(Color.white.opacity(0.06), in: Circle())
+                        Group {
+                            if appState.isLoading {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Image(systemName: "arrow.clockwise")
+                                    .font(.system(size: 12))
+                            }
+                        }
+                        .foregroundStyle(DS.Colors.textSecondary)
+                        .frame(width: 30, height: 30)
+                        .background(Color.white.opacity(0.06), in: Circle())
                     }
                     .buttonStyle(.plain)
+                    .disabled(appState.isLoading)
+                    .accessibilityLabel(appState.isLoading ? "Refreshing library" : "Refresh library")
                     .help("Refresh (⌘R)")
                 }
             }
