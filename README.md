@@ -48,6 +48,10 @@ Run `./scripts/build-app.sh`, then copy `.build/LastFM.app` to `/Applications/`.
 
 On first playback detection, allow Last.fm to control Apple Music. If permission was denied, open System Settings → Privacy & Security → Automation and enable Apple Music for Last.fm. Credentials are migrated to macOS Keychain on launch. Pending offline plays remain on disk and are retried only for their authenticated account.
 
+## Lyrics
+
+The app also shows the lyrics of whatever Apple Music is playing, one line at a time, in a see-through card pinned to the top-right corner of your screen (this used to be the separate Lyrics Overlay app). Turn it on or off from the menu bar popover, and adjust it in Settings > Lyrics. Lyrics come from `.lrc` files in `~/Music/Lyrics` first, then [LRCLIB](https://lrclib.net). The lyrics log is at `~/Library/Logs/LastFM-Lyrics.log`.
+
 ## How Scrobbling Works
 
 The app polls Apple Music every 5 seconds via AppleScript. When it detects a track has been playing for at least half its duration (or 4 minutes, whichever is less), it scrobbles to Last.fm. Tracks under 30 seconds are skipped.

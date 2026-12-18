@@ -24,6 +24,10 @@ final class AppState: ObservableObject {
     let statsManager = ScrobbleStatsManager()
     let service = LastFMService()
     let scrobbleService = ScrobbleService()
+    /// The floating lyrics card (formerly the separate Lyrics Overlay app).
+    let lyricsSettings: OverlaySettings
+    let lyrics: LyricsController
+    private var lyricsPanel: PanelController?
     private var subscriptions = Set<AnyCancellable>()
     private var refreshTimer: Timer?
     private var loadTask: Task<Void, Never>?
@@ -36,6 +40,9 @@ final class AppState: ObservableObject {
     var accentColor: Color { DS.Colors.color(for: accentColorName) }
 
     init() {
+        let settings = OverlaySettings()
+        lyricsSettings = settings
+        lyrics = LyricsController(settings: settings)
         scrobbleMonitor.statsManager = statsManager
         scrobbleMonitor.objectWillChange
             .debounce(for: .milliseconds(16), scheduler: DispatchQueue.main)
@@ -68,6 +75,7 @@ final class AppState: ObservableObject {
             UserDefaults.standard.set(true, forKey: "lastfm_setup_complete")
             scrobbleMonitor.startMonitoring()
         }
+        startLyrics()
         loadAll()
         refreshTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in
@@ -75,6 +83,14 @@ final class AppState: ObservableObject {
                 self?.refreshCounts()
             }
         }
+    }
+
+    /// The overlay keeps its own fast Apple Music reader (twice a second) because
+    /// lyric timing needs far finer position data than the 5 second scrobble poll.
+    private func startLyrics() {
+        LyricsLog.start()
+        lyricsPanel = PanelController(lyrics: lyrics, settings: lyricsSettings)
+        lyrics.start()
     }
 
     func setAccentColor(_ name: String) {

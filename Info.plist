@@ -22,7 +22,7 @@
     <key>LSMinimumSystemVersion</key>
     <string>13.0</string>
     <key>NSAppleEventsUsageDescription</key>
-    <string>Last.fm reads the current Apple Music track and controls playback so your listening can be scrobbled.</string>
+    <string>Last.fm reads the current Apple Music track and controls playback so your listening can be scrobbled and its lyrics shown in time.</string>
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSSupportsAutomaticTermination</key>

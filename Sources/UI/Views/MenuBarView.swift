@@ -54,6 +54,7 @@ struct MenuBarPopoverContent: View {
 
             VStack(spacing: 2) {
                 MenuActionRow(title: "Open Dashboard", icon: "macwindow", trailing: "↗", action: openDashboard)
+                LyricsToggleRow(settings: appState.lyricsSettings)
                 if monitor.authStatus == .authenticated {
                     MenuActionRow(title: monitor.isScrobbling ? "Pause Scrobbler" : "Resume Scrobbler",
                                   icon: monitor.isScrobbling ? "pause.circle" : "play.circle") {
@@ -167,6 +168,17 @@ private struct MenuActionRow: View {
             .contentShape(RoundedRectangle(cornerRadius: 11))
         }
         .buttonStyle(.plain).onHover { hovered = $0 }.accessibilityLabel(title)
+    }
+}
+
+/// Its own view so it redraws when the lyrics setting changes (AppState doesn't forward it).
+private struct LyricsToggleRow: View {
+    @ObservedObject var settings: OverlaySettings
+    var body: some View {
+        MenuActionRow(title: settings.isVisible ? "Hide Lyrics" : "Show Lyrics",
+                      icon: settings.isVisible ? "quote.bubble.fill" : "quote.bubble") {
+            settings.isVisible.toggle()
+        }
     }
 }
 
