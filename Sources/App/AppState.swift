@@ -27,6 +27,10 @@ final class AppState: ObservableObject {
     /// The picture the user chose for the connected account (Last.fm no longer provides one).
     let profilePictures: ProfilePictureStore
     private let openURL: (URL) -> Void
+    /// The floating lyrics card (formerly the separate Lyrics Overlay app).
+    let lyricsSettings: OverlaySettings
+    let lyrics: LyricsController
+    private var lyricsPanel: PanelController?
     private var subscriptions = Set<AnyCancellable>()
     private var refreshTimer: Timer?
     private var totalsTask: Task<Void, Never>?
@@ -53,6 +57,9 @@ final class AppState: ObservableObject {
         self.statsManager = stats
         self.profilePictures = profilePictures ?? ProfilePictureStore()
         self.openURL = openURL
+        let lyricsSettings = OverlaySettings()
+        self.lyricsSettings = lyricsSettings
+        lyrics = LyricsController(settings: lyricsSettings)
         monitor.statsManager = stats
         // The monitor changes about every five seconds while playing; nothing here is recomputed for that.
         monitor.objectWillChange
@@ -83,11 +90,20 @@ final class AppState: ObservableObject {
             UserDefaults.standard.set(true, forKey: "lastfm_setup_complete")
             scrobbleMonitor.startMonitoring()
         }
+        startLyrics()
         let timer = Timer(timeInterval: 60, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.statsManager.refreshCounts() }
         }
         RunLoop.main.add(timer, forMode: .common)
         refreshTimer = timer
+    }
+
+    /// The overlay keeps its own fast Apple Music reader (twice a second) because
+    /// lyric timing needs far finer position data than the 5 second scrobble poll.
+    private func startLyrics() {
+        LyricsLog.start()
+        lyricsPanel = PanelController(lyrics: lyrics, settings: lyricsSettings)
+        lyrics.start()
     }
 
     func setAccentColor(_ name: String) {

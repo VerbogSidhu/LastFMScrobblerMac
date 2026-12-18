@@ -52,6 +52,12 @@ Sources/
 │   ├── DiskImageCache.swift     # Local filesystem caching for network artwork
 │   └── ProfilePictureStore.swift # User-chosen per-account avatar (downscaled local copy, stale-safe; shown by Components/ProfileAvatarView)
 │
+├── Lyrics/                      # Floating lyrics card (merged from the LyricsOverlay app)
+│   ├── LyricsController.swift   # Own fast Music reader (0.5 s poll + playerInfo), line timing
+│   ├── MusicBridge.swift        # ScriptingBridge, then AppleScript fallbacks, off the main thread
+│   ├── LyricsProvider.swift     # ~/Music/Lyrics .lrc, disk cache, then LRCLIB
+│   ├── LRCParser.swift, OverlayPanel.swift, OverlayView.swift, OverlaySettings.swift (lyrics_* defaults), LyricsLog.swift
+│
 ├── Models/                      # Data structures & serialization
 │   ├── DomainModels.swift       # App models (RecentTrack, TopArtist, TopAlbum, TopTrack, StatsPeriod)
 │   ├── ScrobbleStats.swift      # Local play store (the app's only data source) + local queries: tops, totals, streak, artist/album detail, stats snapshot
@@ -100,6 +106,7 @@ Sources/
         ├── AccountSettingsView.swift
         ├── AppearanceSettingsView.swift # Accent color, Dock presentation mode & menubar toggles
         ├── ScrobblerSettingsView.swift
+        ├── LyricsSettingsView.swift # Lyrics card toggles, per-song timing, troubleshooting
         ├── AdvancedSettingsView.swift
         └── AboutSettingsView.swift
 ```

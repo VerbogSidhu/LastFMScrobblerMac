@@ -44,6 +44,10 @@ The default package is ad-hoc signed for local testing. It is not notarized. See
 
 To change accounts or reconnect, open Settings → Account. If Apple Music access was denied, enable it in System Settings → Privacy & Security → Automation.
 
+## Lyrics
+
+The app also shows the lyrics of whatever Apple Music is playing, one line at a time, in a see-through card pinned to the top-right corner of your screen (this used to be the separate Lyrics Overlay app). Turn it on or off from the menu bar popover, and adjust it in Settings > Lyrics. Lyrics come from `.lrc` files in `~/Music/Lyrics` first, then [LRCLIB](https://lrclib.net). The lyrics log is at `~/Library/Logs/LastFM-Lyrics.log`.
+
 ## Daily use
 
 | Shortcut | Action |

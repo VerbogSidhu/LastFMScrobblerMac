@@ -3,6 +3,7 @@ import SwiftUI
 enum SettingsTab: String, CaseIterable, Identifiable {
     case account = "Account"
     case scrobbler = "Scrobbler"
+    case lyrics = "Lyrics"
     case appearance = "Appearance"
     case advanced = "Advanced"
     case about = "About"
@@ -13,6 +14,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         switch self {
         case .account: return "person.circle"
         case .scrobbler: return "waveform"
+        case .lyrics: return "quote.bubble"
         case .appearance: return "paintbrush"
         case .advanced: return "gearshape.2"
         case .about: return "info.circle"
@@ -100,6 +102,8 @@ struct SettingsContainer: View {
                     AccountSettingsView()
                 case .scrobbler:
                     ScrobblerSettingsView()
+                case .lyrics:
+                    LyricsSettingsView()
                 case .appearance:
                     AppearanceSettingsView()
                 case .advanced:
