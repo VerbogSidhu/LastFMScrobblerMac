@@ -23,8 +23,10 @@ struct PlayerSnapshot: Sendable {
 /// 3. a one-line AppleScript that only asks for state and position.
 /// Everything here runs on one background queue owned by LyricsController, never the
 /// main thread. Errors are kept so the log shows exactly what failed.
-final class MusicBridge: NSObject, SBApplicationDelegate, @unchecked Sendable {
+final class MusicBridge: NSObject, SBApplicationDelegate, NowPlayingSource, @unchecked Sendable {
     static let bundleID = "com.apple.Music"
+    let id = "music"
+    let displayName = "Apple Music"
     static let notAuthorized = -1743
 
     private var script: NSAppleScript?
@@ -34,9 +36,11 @@ final class MusicBridge: NSObject, SBApplicationDelegate, @unchecked Sendable {
     /// Error from each method on the last poll, for the log.
     private(set) var lastFailures: [String] = []
 
-    var isMusicRunning: Bool {
+    var isRunning: Bool {
         !NSRunningApplication.runningApplications(withBundleIdentifier: Self.bundleID).isEmpty
     }
+
+    var isMusicRunning: Bool { isRunning }
 
     /// Asks macOS whether we may send Apple events to Music. With `ask` true and no
     /// answer on record, this shows the "Last.fm wants access to control Music"

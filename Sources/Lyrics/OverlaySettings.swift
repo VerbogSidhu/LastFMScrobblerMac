@@ -39,6 +39,14 @@ final class OverlaySettings: ObservableObject {
     @Published var autoHideWhenPaused: Bool { didSet { defaults.set(autoHideWhenPaused, forKey: "lyrics_autoHideWhenPaused") } }
     /// On: clicks pass straight through the overlay. Off: you can drag it around.
     @Published var clickThrough: Bool { didSet { defaults.set(clickThrough, forKey: "lyrics_clickThrough") } }
+    /// Which player to read lyrics timing from. Automatic picks whichever is playing.
+    @Published var player: PlayerChoice { didSet { defaults.set(player.rawValue, forKey: "lyrics_player") } }
+    /// Cider's optional API token (Cider > Settings > Connectivity > Manage External
+    /// Application Access). Empty means "send no token". CiderBridge reads it straight
+    /// from UserDefaults on its background queue.
+    /// GUESS/TODO: kept in UserDefaults for now; it's only a local-API token, but it
+    /// could move to the Keychain (CredentialStore).
+    @Published var ciderToken: String { didSet { defaults.set(ciderToken, forKey: CiderBridge.tokenDefaultsKey) } }
     /// Bumped by "Move to Top Right".
     @Published var resetPositionToken = 0
 
@@ -51,6 +59,7 @@ final class OverlaySettings: ObservableObject {
             "lyrics_showNextLine": true,
             "lyrics_autoHideWhenPaused": true,
             "lyrics_clickThrough": true,
+            "lyrics_player": PlayerChoice.auto.rawValue,
         ])
         style = Style(rawValue: defaults.string(forKey: "lyrics_style") ?? "") ?? .glass
         textSize = TextSize(rawValue: defaults.string(forKey: "lyrics_textSize") ?? "") ?? .medium
@@ -58,6 +67,8 @@ final class OverlaySettings: ObservableObject {
         showNextLine = defaults.bool(forKey: "lyrics_showNextLine")
         autoHideWhenPaused = defaults.bool(forKey: "lyrics_autoHideWhenPaused")
         clickThrough = defaults.bool(forKey: "lyrics_clickThrough")
+        player = PlayerChoice(rawValue: defaults.string(forKey: "lyrics_player") ?? "") ?? .auto
+        ciderToken = defaults.string(forKey: CiderBridge.tokenDefaultsKey) ?? ""
     }
 
     // MARK: Position, stored as the gap from the top-right corner of the screen

@@ -7,7 +7,7 @@ enum LyricsClock {
     static var now: TimeInterval { ProcessInfo.processInfo.systemUptime }
 }
 
-/// Watches Apple Music, loads lyrics, and works out which line is current.
+/// Watches Apple Music or Cider, loads lyrics, and works out which line is current.
 @MainActor
 final class LyricsController: ObservableObject {
     enum Status: Equatable {
@@ -40,6 +40,15 @@ final class LyricsController: ObservableObject {
     @Published private(set) var isIdle = false
     /// True after the first song shows up, so "Waiting for Apple Music" only shows before that.
     @Published private(set) var hasSeenTrack = false
+    /// Which player the overlay is following right now: "music" or "cider".
+    @Published private(set) var activeSourceID: String?
+    /// CiderBridge error code (apiOff, unauthorized, badReply) while Cider is the source.
+    @Published private(set) var ciderError: Int?
+    /// Last thing Music told us about playing, from its broadcast or a poll. In
+    /// Automatic mode this decides whether Music should take over from a paused Cider.
+    private var musicSaysPlaying = false
+    private var ciderPausedUntil = Date.distantPast
+    private var lastLoggedCiderError: Int?
     /// After a failed read, wait a few seconds before asking Music again, so a busy
     /// or stuck Music can't keep freezing the app once a second.
     private var pollPausedUntil = Date.distantPast
@@ -50,6 +59,7 @@ final class LyricsController: ObservableObject {
 
     let settings: OverlaySettings
     private let bridge = MusicBridge()
+    private let cider = CiderBridge()
     private let provider = LyricsProvider()
 
     private var anchorPosition: TimeInterval = 0
@@ -127,7 +137,7 @@ final class LyricsController: ObservableObject {
             }
         }
 
-        LyricsLog.write("Watching Apple Music (running: \(bridge.isMusicRunning))")
+        LyricsLog.write("Watching \(settings.player.label) (Music running: \(bridge.isMusicRunning), Cider running: \(cider.isRunning))")
         checkPermission(ask: true)
         pollNow()
     }
@@ -166,6 +176,32 @@ final class LyricsController: ObservableObject {
         }
     }
 
+    /// From the Player picker in Settings > Lyrics.
+    func setPlayer(_ choice: PlayerChoice) {
+        guard settings.player != choice else { return }
+        settings.player = choice
+        LyricsLog.write("Player set to \(choice.label)")
+        ciderPausedUntil = .distantPast
+        pollNow()
+    }
+
+    /// From the Cider app token field in Settings > Lyrics.
+    func setCiderToken(_ token: String) {
+        settings.ciderToken = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        ciderPausedUntil = .distantPast
+        lastLoggedCiderError = nil
+        pollNow()
+    }
+
+    /// Name of the player we're following, or what we're waiting for.
+    var activeSourceName: String {
+        switch activeSourceID {
+        case "cider": return cider.displayName
+        case "music": return bridge.displayName
+        default: return settings.player == .auto ? "Apple Music or Cider" : settings.player.label
+        }
+    }
+
     func reloadLyrics() {
         guard let track else { return }
         loadLyrics(for: track, forceRefresh: true)
@@ -196,11 +232,120 @@ final class LyricsController: ObservableObject {
         }
     }
 
+    // MARK: - Picking a player
+
+    /// Routes each poll. Automatic: if Cider is open, ask it first (it's a cheap local
+    /// HTTP call with no permission prompt) and use Music only when Cider isn't playing
+    /// and Music might be. Forced choices read only that player.
     private func pollNow() {
-        // With the card hidden there's nothing to time, so don't ask Music twice a second.
-        // The 0.5 s timer picks things straight back up when the card is shown again.
+        // With the card hidden there's nothing to time, so don't ask either player twice
+        // a second. The 0.5 s timer picks things straight back up when the card is shown.
         guard settings.isVisible else { return }
+        switch settings.player {
+        case .music:
+            pollMusic()
+        case .cider:
+            pollCider(fallBackToMusic: false)
+        case .auto:
+            if cider.isRunning {
+                pollCider(fallBackToMusic: true)
+            } else {
+                pollMusic()
+            }
+        }
+    }
+
+    private func setActiveSource(_ id: String) {
+        guard activeSourceID != id else { return }
+        LyricsLog.write("Following \(id == "cider" ? cider.displayName : bridge.displayName)")
+        activeSourceID = id
+        lastLoggedMethod = ""
+        if id == "cider" {
+            scriptWorking = false
+            scriptError = nil
+        } else {
+            ciderError = nil
+            lastLoggedCiderError = nil
+        }
+    }
+
+    /// In Automatic mode, whether Music should win over what Cider just reported.
+    private func shouldPreferMusic(over snapshot: PlayerSnapshot) -> Bool {
+        guard bridge.isMusicRunning else { return false }
+        if snapshot.errorCode == nil, snapshot.state == .playing { return false }
+        // Cider is paused on a song we're already showing: stay on it unless Music
+        // has started playing since.
+        if activeSourceID == "cider", snapshot.errorCode == nil, snapshot.track != nil, !musicSaysPlaying {
+            return false
+        }
+        return true
+    }
+
+    // MARK: - Cider
+
+    private func pollCider(fallBackToMusic: Bool) {
+        guard Date() >= ciderPausedUntil else {
+            if fallBackToMusic, bridge.isMusicRunning, activeSourceID != "cider" {
+                pollMusic()
+            } else {
+                updateIndex()
+            }
+            return
+        }
+        guard !pollInFlight else { return }
+        pollInFlight = true
+        let cider = self.cider
+        bridgeQueue.async { [weak self] in
+            let asked = LyricsClock.now
+            let snapshot = cider.snapshot()
+            let answered = LyricsClock.now
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.pollInFlight = false
+                    if fallBackToMusic, self.shouldPreferMusic(over: snapshot) {
+                        self.pollMusic()
+                        return
+                    }
+                    self.finishCiderPoll(snapshot, sampledAt: (asked + answered) / 2)
+                }
+            }
+        }
+    }
+
+    private func finishCiderPoll(_ snapshot: PlayerSnapshot, sampledAt: TimeInterval) {
+        setActiveSource("cider")
+        if let code = snapshot.errorCode {
+            if code != lastLoggedCiderError {
+                LyricsLog.write("Cider error \(code): \(snapshot.errorMessage ?? "no message")")
+                lastLoggedCiderError = code
+            }
+            let open = cider.isRunning
+            // Closed Cider isn't an error, it's just closed.
+            ciderError = open ? code : nil
+            // Don't hammer a port nobody is listening on.
+            if code == CiderBridge.apiOff { ciderPausedUntil = Date().addingTimeInterval(2) }
+            apply(PlayerSnapshot(state: open ? .stopped : .notRunning, track: nil, position: 0))
+            return
+        }
+        if lastLoggedCiderError != nil {
+            LyricsLog.write("Cider API working again")
+            lastLoggedCiderError = nil
+        }
+        ciderError = nil
+        if snapshot.method != lastLoggedMethod {
+            LyricsLog.write("Reading position with \(snapshot.method)")
+            lastLoggedMethod = snapshot.method
+        }
+        apply(snapshot, sampledAt: sampledAt)
+    }
+
+    // MARK: - Apple Music polling
+
+    private func pollMusic() {
+        setActiveSource("music")
         guard bridge.isMusicRunning else {
+            musicSaysPlaying = false
             scriptWorking = false
             scriptError = nil
             apply(PlayerSnapshot(state: .notRunning, track: nil, position: 0))
@@ -246,6 +391,7 @@ final class LyricsController: ObservableObject {
     }
 
     private func finishPoll(_ snapshot: PlayerSnapshot, failures: [String], sampledAt: TimeInterval) {
+        if snapshot.errorCode == nil { musicSaysPlaying = snapshot.state == .playing }
         if failures != lastLoggedFailures {
             for failure in failures { LyricsLog.write("Reader failed: \(failure)") }
             lastLoggedFailures = failures
@@ -294,6 +440,10 @@ final class LyricsController: ObservableObject {
         defer { pollNow() }
         guard let info else { return }
         let stateText = (info["Player State"] as? String ?? "").lowercased()
+        musicSaysPlaying = stateText == "playing"
+        // While following Cider, Music's broadcasts only matter for switching over,
+        // which the poll in the defer above decides.
+        guard activeSourceID != "cider" else { return }
         // The broadcast arrives the instant you hit pause or play, well before the next
         // poll, so use it for the play state right away (this is what hides the card).
         if scriptWorking, track != nil {
@@ -523,6 +673,15 @@ final class LyricsController: ObservableObject {
 
     /// What the card says when there are no lyric lines to show.
     var placeholder: (title: String, detail: String?) {
+        if activeSourceID == "cider" {
+            if let code = ciderError, track == nil {
+                return Self.describeCider(code)
+            }
+            if track == nil {
+                if playback == .notRunning { return ("Waiting for Cider", "Open Cider and play a song") }
+                return ("Nothing playing", "Play a song in Cider")
+            }
+        }
         if needsPermission && track == nil {
             return ("Allow Last.fm to control Music", "Settings > Lyrics > Allow Access to Music")
         }
@@ -531,7 +690,9 @@ final class LyricsController: ObservableObject {
         }
         guard let track else {
             switch playback {
-            case .notRunning: return ("Waiting for Apple Music", "Open Music and play a song")
+            case .notRunning:
+                if settings.player == .auto { return ("Waiting for Apple Music or Cider", "Open one and play a song") }
+                return ("Waiting for Apple Music", "Open Music and play a song")
             default: return ("Nothing playing", "Play a song in Music")
             }
         }
@@ -549,9 +710,24 @@ final class LyricsController: ObservableObject {
     /// Small footer under the lyrics, if any.
     var footnote: String? {
         if status == .estimated { return "approximate timing" }
+        if activeSourceID == "cider" { return nil }
         if needsPermission { return "allow Music access for exact timing" }
         if scriptError != nil { return "Music isn't answering, timing may drift" }
         return nil
+    }
+
+    /// What to show when Cider is open but its API isn't usable.
+    /// GUESS: the setting names below come from Cider 2's docs and forum posts; check
+    /// them against your Cider version.
+    static func describeCider(_ code: Int) -> (title: String, detail: String?) {
+        switch code {
+        case CiderBridge.apiOff:
+            return ("Cider's API is off", "Turn it on in Cider > Settings > Connectivity")
+        case CiderBridge.unauthorized:
+            return ("Cider wants an app token", "Settings > Lyrics > Cider app token")
+        default:
+            return ("Can't read Cider", "Unexpected reply from Cider's API. Check the lyrics log.")
+        }
     }
 
     static func describe(_ code: Int) -> String {

@@ -13,6 +13,8 @@ struct LyricsSettingsView: View {
 private struct LyricsSettingsContent: View {
     @ObservedObject var settings: OverlaySettings
     @ObservedObject var lyrics: LyricsController
+    /// What's typed in the Cider token field, saved on Save or Return.
+    @State private var tokenDraft = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: DS.Spacing.xxl) {
@@ -54,6 +56,8 @@ private struct LyricsSettingsContent: View {
                 }
             }
 
+            playerSection
+
             VStack(alignment: .leading, spacing: DS.Spacing.lg) {
                 SectionHeader(title: "This Song", icon: "music.note")
                 Card {
@@ -61,7 +65,7 @@ private struct LyricsSettingsContent: View {
                         if let track = lyrics.track {
                             label("\(track.title) — \(track.artist)", statusLine)
                         } else {
-                            label(lyrics.playback == .notRunning ? "Music isn't open" : "Nothing playing", nil)
+                            label(lyrics.playback == .notRunning ? "\(lyrics.activeSourceName) isn't open" : "Nothing playing", nil)
                         }
                         HStack(spacing: DS.Spacing.sm) {
                             SecondaryButton(title: "0.5s Earlier", icon: "backward") { lyrics.nudge(by: 0.5) }
@@ -95,6 +99,50 @@ private struct LyricsSettingsContent: View {
                 }
             }
         }
+    }
+
+    // MARK: Player (Apple Music or Cider)
+
+    private var playerSection: some View {
+        VStack(alignment: .leading, spacing: DS.Spacing.lg) {
+            SectionHeader(title: "Player", icon: "hifispeaker")
+            Card {
+                VStack(alignment: .leading, spacing: DS.Spacing.lg) {
+                    HStack {
+                        label("Read from", "Automatic follows Cider while it plays, otherwise Apple Music")
+                        Spacer()
+                        Picker("", selection: Binding(get: { settings.player }, set: { lyrics.setPlayer($0) })) {
+                            ForEach(PlayerChoice.allCases) { Text($0.label).tag($0) }
+                        }
+                        .pickerStyle(.segmented).frame(width: 260)
+                    }
+                    Text("Following: \(lyrics.activeSourceName)")
+                        .font(DS.Fonts.caption(10)).foregroundStyle(DS.Colors.textMuted)
+                    if let code = lyrics.ciderError {
+                        let problem = LyricsController.describeCider(code)
+                        label(problem.title, problem.detail)
+                    }
+                    Divider().background(DS.Colors.inputBorder)
+                    VStack(alignment: .leading, spacing: DS.Spacing.md) {
+                        label("Cider app token", "Only if Cider asks for one. Make it in Cider > Settings > Connectivity > Manage External Application Access. Leave empty to send none.")
+                        HStack(spacing: DS.Spacing.sm) {
+                            SecureField("No token", text: $tokenDraft)
+                                .textFieldStyle(.plain)
+                                .padding(DS.Spacing.md)
+                                .background(DS.Colors.inputBackground, in: RoundedRectangle(cornerRadius: DS.Radius.sm))
+                                .overlay(
+                                    RoundedRectangle(cornerRadius: DS.Radius.sm)
+                                        .stroke(DS.Colors.inputBorder, lineWidth: 1)
+                                )
+                                .onSubmit { lyrics.setCiderToken(tokenDraft) }
+                            SecondaryButton(title: "Save", icon: "checkmark") { lyrics.setCiderToken(tokenDraft) }
+                                .disabled(tokenDraft == settings.ciderToken)
+                        }
+                    }
+                }
+            }
+        }
+        .onAppear { tokenDraft = settings.ciderToken }
     }
 
     private func toggleRow(_ title: String, _ detail: String, _ binding: Binding<Bool>) -> some View {

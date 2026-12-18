@@ -37,7 +37,12 @@ struct OverlayView: View {
     /// it shows "Waiting for Apple Music" so you can see the app is running.
     private var shouldShow: Bool {
         guard settings.isVisible else { return false }
-        if lyrics.needsPermission || !settings.autoHideWhenPaused { return true }
+        // A Cider API problem stays on screen so you know why nothing shows.
+        if lyrics.activeSourceID == "cider" {
+            if lyrics.ciderError != nil || !settings.autoHideWhenPaused { return true }
+        } else if lyrics.needsPermission || !settings.autoHideWhenPaused {
+            return true
+        }
         if !lyrics.hasSeenTrack { return true }
         return !lyrics.isIdle
     }
