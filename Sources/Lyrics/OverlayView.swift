@@ -166,7 +166,7 @@ struct OverlayView: View {
         .frame(width: width, height: height * scale, alignment: .topTrailing)
         .opacity(row.isCurrent ? 1 : 0.42)
         .blur(radius: row.isCurrent || reduceMotion ? 0 : 0.4)
-        .geometryGroup()
+        .modifier(GeometryGroupIfAvailable())
     }
 
     // MARK: Status messages
@@ -419,5 +419,17 @@ private struct CardBackground: ViewModifier {
         #else
         content.background(.ultraThinMaterial, in: shape)
         #endif
+    }
+}
+
+/// `geometryGroup()` keeps each line's scale and blur moving as one unit. It's macOS 14+,
+/// and the app still supports macOS 13, where lines simply animate without it.
+private struct GeometryGroupIfAvailable: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 14.0, *) {
+            content.geometryGroup()
+        } else {
+            content
+        }
     }
 }
