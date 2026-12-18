@@ -15,15 +15,18 @@ struct ScrobblerStatusCard: View {
                         .font(DS.Fonts.captionMedium(12))
                         .foregroundStyle(DS.Colors.textPrimary)
                     Spacer()
-                    if let error = monitor.lastError ?? appState.statsManager.persistenceError {
-                    Text(error).font(DS.Fonts.caption(11)).foregroundStyle(DS.Colors.warning)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if monitor.isScrobbling {
+                    if monitor.isScrobbling {
                         IconButton(icon: "ladybug", label: "Toggle debug log", isActive: showDebug) {
                             showDebug.toggle()
                         }
                     }
+                }
+
+                if let error = monitor.lastError ?? appState.statsManager.persistenceError {
+                    Text(error)
+                        .font(DS.Fonts.caption(11))
+                        .foregroundStyle(DS.Colors.warning)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
 
                 if monitor.isScrobbling {
@@ -58,7 +61,7 @@ struct ScrobblerStatusCard: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .accessibilityElement(children: .combine)
-                        .accessibilityLabel("Now playing: \(track) by \(artist)")
+                        .accessibilityLabel("\(monitor.isPlaying ? "Now playing" : "Paused"): \(track) by \(artist)")
                     } else {
                         Text("Waiting for music…")
                             .font(DS.Fonts.caption(11))
@@ -115,6 +118,16 @@ struct ScrobblerStatusCard: View {
                         .font(DS.Fonts.caption(10))
                         .foregroundStyle(DS.Colors.textMuted)
                         .frame(maxWidth: .infinity, alignment: .leading)
+                    SecondaryButton(title: "Connect Last.fm", icon: "person.crop.circle.badge.plus") {
+                        appState.showSettings = true
+                    }
+                } else if monitor.authStatus == .authenticated {
+                    Text("Your listening is paused from scrobbling.")
+                        .font(DS.Fonts.caption(10))
+                        .foregroundStyle(DS.Colors.textMuted)
+                    SecondaryButton(title: "Resume Scrobbling", icon: "play.fill") {
+                        monitor.startMonitoring()
+                    }
                 }
             }
         }

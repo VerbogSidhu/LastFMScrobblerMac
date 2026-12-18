@@ -6,17 +6,14 @@ import Charts
 struct StatsView: View {
     @EnvironmentObject var appState: AppState
 
-    @State private var userInfo: UserInfo?
+    @State private var totals: LibraryTotals?
     @State private var topArtistsWeek: [TopArtist] = []
     @State private var topAlbumsWeek: [TopAlbum] = []
     @State private var topTracksWeek: [TopTrack] = []
     @State private var dailyActivity: [DayActivity] = []
     @State private var timeOfDayDistribution: [TimeBucket] = []
     @State private var listeningStreak: Int = 0
-    @State private var streakIsLowerBound = false
-    @State private var refreshGeneration = UUID()
     @State private var isLoading = true
-    @State private var error: String?
 
     // Interactive chart scrub state
     @State private var hoveredDay: String? = nil
@@ -53,23 +50,18 @@ struct StatsView: View {
                 }
                 .accessibilityHidden(true)
 
-            } else if let error {
-                ErrorState(message: error) {
-                    Task { await loadData() }
-                }
-
-            } else if let user = userInfo {
+            } else if let totals {
                 VStack(alignment: .leading, spacing: DS.Spacing.xxl) {
                     // Big Numbers with Streak
                     HStack(spacing: DS.Spacing.lg) {
-                        StatCard(value: formatCount("\(user.playcount)"), label: "Total Scrobbles", color: appState.accentColor)
-                        StatCard(value: formatCount(user.artistCount), label: "Artists", color: DS.Colors.info)
-                        StatCard(value: formatCount(user.albumCount), label: "Albums", color: DS.Colors.warning)
-                        StatCard(value: "\(streakIsLowerBound ? "≥" : "")\(listeningStreak)d", label: "Listening Streak", color: .orange)
+                        StatCard(value: formatCount("\(totals.plays)"), label: "Total Scrobbles", color: appState.accentColor)
+                        StatCard(value: formatCount("\(totals.uniqueArtists)"), label: "Artists", color: DS.Colors.info)
+                        StatCard(value: formatCount("\(totals.uniqueAlbums)"), label: "Albums", color: DS.Colors.warning)
+                        StatCard(value: "\(listeningStreak)d", label: "Listening Streak", color: .orange)
                     }
 
                     // Milestone Countdown Card
-                    milestoneCard(totalPlaycount: user.playcount)
+                    milestoneCard(totalPlaycount: totals.plays)
 
                     // Native Charts Section
                     HStack(alignment: .top, spacing: DS.Spacing.lg) {
@@ -283,18 +275,10 @@ struct StatsView: View {
                 .padding(.horizontal, DS.Spacing.xxxl)
                 .padding(.bottom, DS.Spacing.xxxl)
 
-            } else {
-                EmptyState(
-                    icon: "chart.bar",
-                    title: "No stats available",
-                    subtitle: "Check your connection and try again."
-                )
             }
         }
-        .task(id: refreshGeneration) { await loadData() }
-        .onReceive(NotificationCenter.default.publisher(for: .dashboardDidRefresh)) { _ in
-            refreshGeneration = UUID()
-        }
+        // Runs on appear, after a play is added or removed, and on a manual refresh.
+        .task(id: "\(appState.statsManager.revision)-\(appState.refreshGeneration)") { await loadData() }
     }
 
     // MARK: - Milestone Widget
@@ -360,62 +344,21 @@ struct StatsView: View {
         }
     }
 
+    /// The queries scan every stored play, so they run off the main thread.
     private func loadData() async {
-        isLoading = true
-        error = nil
-        let username = Constants.lastFMUsername
-        let service = appState.service
-
-        do {
-            let now = Date()
-            let cal = Calendar.current
-            let today = cal.startOfDay(for: now)
-            let historyStart = cal.date(byAdding: .day, value: -29, to: today)!
-            let weekStart = cal.date(byAdding: .day, value: -6, to: today)!
-            async let user = service.getUserInfo(username: username)
-            async let recent = service.getTracks(username: username, from: historyStart, to: now)
-            let (u, history) = try await (user, recent)
-            try Task.checkCancellation()
-            guard username == Constants.lastFMUsername else { return }
-            let summary = try ListeningReport.build(tracks: history, period: .week, range: DateInterval(start: weekStart, end: now), calendar: cal)
-            let ar = summary.topArtists.prefix(5).enumerated().map { index, row in
-                TopArtist(name: row.name, playcount: row.count, imageURL: nil, rank: index + 1)
-            }
-            let al = summary.topAlbums.prefix(5).enumerated().map { index, row in
-                TopAlbum(name: row.name, artist: row.artist, playcount: row.count, imageURL: nil, rank: index + 1)
-            }
-            let tr = summary.topTracks.prefix(5).enumerated().map { index, row in
-                TopTrack(name: row.name, artist: row.artist, playcount: row.count, imageURL: nil, rank: index + 1)
-            }
-            let df = DateFormatter()
-            df.dateFormat = "EEE"
-            let activity = summary.scrobblesPerDay.map { DayActivity(day: df.string(from: $0.date), count: $0.count) }
-            let activitySummary = ListeningActivitySummary(tracks: history, now: now, calendar: cal)
-            let timeDist = [
-                TimeBucket(period: "Morning", count: activitySummary.hourCounts[0], icon: "sun.max"),
-                TimeBucket(period: "Afternoon", count: activitySummary.hourCounts[1], icon: "sun.haze"),
-                TimeBucket(period: "Evening", count: activitySummary.hourCounts[2], icon: "moon.stars"),
-                TimeBucket(period: "Night", count: activitySummary.hourCounts[3], icon: "moon.zzz")
-            ]
-
-            await MainActor.run {
-                self.userInfo = u
-                self.topArtistsWeek = ar
-                self.topAlbumsWeek = al
-                self.topTracksWeek = tr
-                self.dailyActivity = activity
-                self.timeOfDayDistribution = timeDist
-                self.listeningStreak = activitySummary.streak
-                self.streakIsLowerBound = activitySummary.streakIsLowerBound
-                self.isLoading = false
-            }
-        } catch {
-            guard !Task.isCancelled else { return }
-            await MainActor.run {
-                self.error = error.localizedDescription
-                self.isLoading = false
-            }
-        }
+        let manager = appState.statsManager
+        let snapshot = await Task.detached(priority: .userInitiated) { manager.statsSnapshot() }.value
+        guard !Task.isCancelled else { return }
+        let df = DateFormatter()
+        df.dateFormat = "EEE"
+        topArtistsWeek = snapshot.topArtists
+        topAlbumsWeek = snapshot.topAlbums
+        topTracksWeek = snapshot.topTracks
+        dailyActivity = snapshot.lastSevenDays.map { DayActivity(day: df.string(from: $0.date), count: $0.count) }
+        timeOfDayDistribution = snapshot.timeOfDay.map { TimeBucket(period: $0.name, count: $0.count, icon: $0.icon) }
+        listeningStreak = snapshot.streak
+        totals = snapshot.totals
+        isLoading = false
     }
 
     private func formatCount(_ s: String) -> String {
@@ -426,40 +369,3 @@ struct StatsView: View {
     }
 }
 
-
-/// Counts by actual calendar date, so old tracks with the same weekday never inflate this week.
-struct ListeningActivitySummary {
-    let streak: Int
-    let streakIsLowerBound: Bool
-    let hourCounts: [Int]
-
-    init(tracks: [RecentTrack], now: Date, calendar: Calendar = .current) {
-        let today = calendar.startOfDay(for: now)
-        let cutoff = calendar.date(byAdding: .day, value: -29, to: today)!
-        var days = Set<Date>()
-        var hours = [0, 0, 0, 0]
-        for track in tracks {
-            guard !track.nowPlaying, let uts = track.date, let seconds = TimeInterval(uts) else { continue }
-            let date = Date(timeIntervalSince1970: seconds)
-            guard date >= cutoff && date <= now else { continue }
-            days.insert(calendar.startOfDay(for: date))
-            switch calendar.component(.hour, from: date) {
-            case 6..<12: hours[0] += 1
-            case 12..<18: hours[1] += 1
-            case 18..<24: hours[2] += 1
-            default: hours[3] += 1
-            }
-        }
-        var day = today
-        // A streak remains current until the user has had today's chance to listen.
-        if !days.contains(day) { day = calendar.date(byAdding: .day, value: -1, to: day)! }
-        var value = 0
-        while day >= cutoff && days.contains(day) {
-            value += 1
-            day = calendar.date(byAdding: .day, value: -1, to: day)!
-        }
-        streak = value
-        streakIsLowerBound = value > 0 && day < cutoff
-        hourCounts = hours
-    }
-}

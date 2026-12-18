@@ -114,9 +114,6 @@ struct MenuBarPopoverContent: View {
                                    label: monitor.isPlaying ? "Pause playback" : "Play", size: 38, action: monitor.togglePlayPause)
                     playbackButton("forward.fill", label: "Next track", size: 30, action: monitor.nextTrack)
                     Spacer()
-                    playbackButton(monitor.isLoved ? "heart.fill" : "heart",
-                                   label: monitor.isLoved ? "Unlove track" : "Love track", size: 32,
-                                   action: monitor.toggleLoveCurrentTrack)
                 }
             }
         } else {

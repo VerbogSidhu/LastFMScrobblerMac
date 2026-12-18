@@ -48,19 +48,31 @@ struct APIOutcomeTests {
         response(##"{"scrobbles":{"@attr":{"accepted":"1","ignored":"0"},"scrobble":{"ignoredMessage":{"code":"0","#text":""}}}}"##)
         try await submit()
     }
-    @Test func testLoveInspectsAPIErrorInHTTP200() async {
+    @Test func testScrobbleInspectsAPIErrorInHTTP200() async {
         response(#"{"error":10,"message":"Invalid API key"}"#)
         do {
-            try await service().loveTrack(track: "A", artist: "Fixture", sessionKey: "fixture-session")
-            Issue.record("Love silently ignored the API error")
-        } catch {}
+            try await submit()
+            Issue.record("Scrobble silently ignored the API error")
+        } catch ScrobbleError.apiError(let code, _) { #expect(code == 10) }
+        catch { Issue.record("Lost the API error: \(error)") }
     }
-    @Test func testUnloveInspectsAPIErrorInHTTP200() async {
+    @Test func testNowPlayingInspectsAPIErrorInHTTP200() async {
         response(#"{"error":9,"message":"Invalid session key"}"#)
         do {
-            try await service().unloveTrack(track: "A", artist: "Fixture", sessionKey: "fixture-session")
-            Issue.record("Unlove silently ignored the API error")
-        } catch {}
+            _ = try await service().updateNowPlaying(track: "A", artist: "Fixture", album: "", duration: 180, sessionKey: "fixture-session")
+            Issue.record("Now playing silently ignored the API error")
+        } catch let error as ScrobbleError {
+            #expect(error.isAuthenticationError)
+        } catch { Issue.record("Lost the API error: \(error)") }
+    }
+    @Test func testProRequiredIsRecognizedAndKeptForRetry() async {
+        response(#"{"error":33,"message":"Pro Required"}"#, status: 403)
+        do { try await submit(); Issue.record("Pro Required must not count as success") }
+        catch let error as ScrobbleError {
+            #expect(error.isProRequired)
+            #expect(error.isRetryable, "A service policy is not a verdict on the play")
+            #expect(!error.isAuthenticationError)
+        } catch { Issue.record("Lost the API error: \(error)") }
     }
     @Test func testNowPlayingRequiresExpectedSuccessShape() async {
         response("{}")
@@ -76,11 +88,6 @@ struct APIOutcomeTests {
             Issue.record("Expected API rejection")
         } catch ScrobbleError.apiError(let code, _) { #expect(code == 10) }
         catch { Issue.record("Lost the permanent API error: \(error)") }
-    }
-    @Test func testExistingSessionResolvesItsActualOwner() async throws {
-        response(#"{"user":{"name":"ActualAccount"}}"#)
-        let name = try await service().getAuthenticatedUsername(sessionKey: "fixture-session")
-        #expect(name == "ActualAccount")
     }
     @Test func testAuthenticatedSessionRetainsAccountName() async throws {
         response(#"{"session":{"key":"fixture-session","name":"ActualAccount","subscriber":0}}"#)
@@ -111,9 +118,9 @@ struct APIOutcomeTests {
             let form = String(data: data, encoding: .utf8) ?? ""
             #expect(form.contains("api_key=updated-key"))
             #expect(form.contains("track=A%2BB"))
-            return (200, Data("{}".utf8))
+            return (200, Data(##"{"scrobbles":{"@attr":{"accepted":"1","ignored":"0"}}}"##.utf8))
         }
-        try await client.loveTrack(track: "A+B", artist: "Fixture", sessionKey: "fixture-session")
+        try await client.scrobble(track: "A+B", artist: "Fixture", album: "", duration: 180, timestamp: 100, sessionKey: "fixture-session")
     }
 
 }

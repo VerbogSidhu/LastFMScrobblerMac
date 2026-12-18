@@ -6,7 +6,7 @@
 
 ## 1. Project Overview
 
-**LastFMSwift** is a native macOS 13+ (Ventura or later) application built in pure SwiftUI and AppKit. It performs lightweight, automatic scrobbling for tracks playing in Apple Music, displays user listening history and top charts, manages offline queues, and computes local analytics.
+**LastFMSwift** is a native macOS 13+ (Ventura or later) application built in pure SwiftUI and AppKit. It performs lightweight, automatic scrobbling for tracks playing in Apple Music, manages offline queues, and shows recent plays, top charts, stats and reports computed locally from the plays it recorded (Last.fm no longer serves that data to free API keys; see section 10).
 
 - **No Electron, no web wrappers**: 100% native SwiftUI, Apple `Charts`, and system materials.
 - **Username**: `verbog` on Last.fm.
@@ -16,22 +16,20 @@
 
 ## 2. Build, Run & Deployment Instructions
 
-### Critical Compiler Requirement
-On this system, the default command-line tools SDK (`MacOSX27.0.sdk`) has known incompatibilities with SwiftUI macro plugins (`SwiftUIMacros` not found for `@State`). **Always specify the MacOSX26.5 SDK**:
+### Build and package
+
+Use the shared scripts so the compiler, SDK, and local caches stay consistent:
 
 ```bash
-# Build binary
-SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.5.sdk swift build
-
-# Copy binary to workspace app bundle
-cp .build/debug/LastFM LastFM.app/Contents/MacOS/LastFM
-
-# Copy binary to system /Applications
-cp .build/debug/LastFM /Applications/LastFM.app/Contents/MacOS/LastFM
-
-# Gracefully reload the running instance
-osascript -e 'quit app "LastFM"'; sleep 1; open /Applications/LastFM.app
+./scripts/test.sh
+./scripts/build-app.sh
 ```
+
+The scripts prefer the installed Command Line Tools and macOS 26.5 SDK on this development Mac. Explicit `DEVELOPER_DIR` and `SDKROOT` values take priority. On other Macs they use the selected toolchain and SDK.
+
+The default package is an optimized release build at `.build/LastFM.app`, plus a versioned architecture-labeled ZIP, SHA-256 checksum, and build record. `Info.plist` is the source of version/build metadata. The default signature is ad hoc for local testing; Developer ID signing and notarization are separate distribution gates documented in `docs/release-v1.00.md`.
+
+Install or preview the complete packaged app. Do not replace just the executable in an existing signed bundle, because that invalidates its signature.
 
 ---
 
@@ -45,25 +43,25 @@ Sources/
 │   ├── LastFMApp.swift          # @main App entry point & MenuBarExtra definition
 │   ├── AppState.swift           # @MainActor ObservableObject coordinating global state
 │   ├── SidebarTab.swift         # Sidebar navigation enum
-│   ├── Constants.swift          # API endpoints, default usernames, constants
-│   └── Notifications.swift      # Centralized Notification.Name definitions
+│   └── AppCommands.swift        # Menu commands and keyboard shortcuts
 │
 ├── Core/                        # Hardware, OS integration & background logic
 │   ├── MusicDetector.swift      # AppleScript bridge to Apple Music (detect, play/pause, next/prev)
 │   ├── ScrobbleMonitor.swift    # Background state machine, polling loop, threshold calculation
 │   ├── OfflineScrobbleQueue.swift # JSON disk persistence for offline scrobbles
-│   └── DiskImageCache.swift     # Local filesystem caching for network artwork
+│   ├── DiskImageCache.swift     # Local filesystem caching for network artwork
+│   └── ProfilePictureStore.swift # User-chosen per-account avatar (downscaled local copy, stale-safe; shown by Components/ProfileAvatarView)
 │
 ├── Models/                      # Data structures & serialization
-│   ├── DomainModels.swift       # Clean app models (RecentTrack, TopArtist, TopAlbum, StatsPeriod)
-│   ├── LastFMResponses.swift    # Codable DTOs matching raw Last.fm JSON responses
-│   ├── ScrobbleStats.swift      # Local scrobble event persistence & timeframe filtering
-│   └── ListeningReport.swift    # Aggregate report generation logic & data models
+│   ├── DomainModels.swift       # App models (RecentTrack, TopArtist, TopAlbum, TopTrack, StatsPeriod)
+│   ├── ScrobbleStats.swift      # Local play store (the app's only data source) + local queries: tops, totals, streak, artist/album detail, stats snapshot
+│   ├── ListeningReport.swift    # Aggregate report generation from local records
+│   └── LastFMLinks.swift        # Last.fm / Apple Music URLs from names
 │
 ├── Services/                    # Networking & API integrations
-│   ├── LastFMService.swift      # Read-only public API client (profile, recent, top lists)
-│   ├── ScrobbleService.swift    # Authenticated API client (MD5 signed: scrobble, love, session)
-│   └── ArtistImageService.swift # Scrapes & caches high-res artist photos from Last.fm
+│   ├── ScrobbleService.swift    # Authenticated API client (MD5 signed: scrobble, now playing, session)
+│   ├── ArtistImageService.swift # Deezer artist photos and album covers, cached on disk
+│   └── ArtworkResolver.swift    # Deduplicated, rate-limited artwork lookups for visible rows
 │
 └── UI/                          # User interface presentation layer
     ├── DesignSystem/            # Shared visual primitives & design tokens
@@ -75,7 +73,8 @@ Sources/
     │   └── CachedAsyncImage.swift # Async image loader with disk/memory cache
     │
     ├── Components/              # Reusable entity cards & rows
-    │   ├── TrackRow.swift       # Track item with hover actions (Love, Last.fm, Copy) & context menu
+    │   ├── TrackRow.swift       # Play row with hover actions (Share, Last.fm, Copy) & context menu
+    │   ├── ResolvedMediaImage.swift # Image that fills in through ArtworkResolver
     │   ├── ArtistCard.swift     # Artist grid card with hover elevation & context menu
     │   ├── AlbumCard.swift      # Album grid card with hover elevation & context menu
     │   └── ScrobblerStatusCard.swift # Live scrobble status card & debug log toggle
@@ -84,15 +83,16 @@ Sources/
     │   ├── ContentView.swift    # Main window split view layout & title header
     │   ├── SidebarView.swift    # Sidebar navigation with icons & status
     │   ├── NowPlayingHeroView.swift # Floating hero card with scrubber, volume slider, ambient glow & playback controls
-    │   ├── EntityInspectorSheet.swift # In-app artist/album deep metadata inspector (bio, tracklist, tags)
+    │   ├── EntityInspectorSheet.swift # In-app artist/album inspector from local plays (your scrobbles, top tracks, played tracks)
     │   ├── ManualScrobbleSheet.swift # Backdated manual scrobble submission modal
     │   ├── ShareCardView.swift  # High-res social share card generator (ImageRenderer)
-    │   ├── RecentTracksView.swift # Recent listening history list
+    │   ├── ChartPeriodLoader.swift # Off-main local query for the selected period with stale-result protection
+    │   ├── RecentTracksView.swift # Newest 20 local plays
     │   ├── TopArtistsView.swift # Top artists grid with time period pills
     │   ├── TopAlbumsView.swift  # Top albums grid with time period pills
-    │   ├── StatsView.swift      # Native Apple Charts: hover scrub, streak, milestones, time distribution
-    │   ├── ReportsView.swift    # Listening reports & period breakdowns
-    │   ├── MenuBarView.swift    # Menu bar extra popover view with live scrobble countdown
+    │   ├── StatsView.swift      # Native Apple Charts from local plays: hover scrub, exact streak, milestones, time of day
+    │   ├── ReportsView.swift    # Listening reports & period breakdowns from local plays
+    │   ├── MenuBarView.swift    # Menu bar extra popover view with live scrobble countdown and local counts
     │   └── SetupWizardView.swift # Initial Last.fm authentication & onboarding modal
     │
     └── Settings/                # Preference panes
@@ -120,9 +120,7 @@ Sources/
 - When clicking `nextTrack()` / `previousTrack()`, `ScrobbleMonitor` schedules immediate polls at `+0.25s` and `+0.75s`.
 - When `trackID != currentTrackID`:
   1. Publishes new track metadata to `@Published` properties immediately on `@MainActor`.
-  2. Posts `.trackDidChange` which triggers an immediate background fetch of recent tracks.
-  3. Sends `updateNowPlaying` to Last.fm.
-  4. Upon success, posts `.nowPlayingDidUpdate` which triggers a secondary sync after 1.2s to ensure the new track appears as Now Playing.
+  2. Sends `updateNowPlaying` to Last.fm. No notifications are posted: lists reload when `ScrobbleStatsManager.revision` changes after an accepted scrobble.
 
 ### Playback identity, artwork, and offline resilience
 - `ScrobbleMonitor` owns published state on `@MainActor`; AppleScript executes only on its serial `pollQueue`.
@@ -140,7 +138,7 @@ Sources/
 
 1. **AppleScript Execution**: AppleScript commands (`NSAppleScript` / `osascript`) block the calling thread. They **must always** be dispatched on `pollQueue` (`DispatchQueue(label: "com.lastfmscrobbler.poll", qos: .utility)`), **never on the main thread**.
 2. **State Locking**: `ScrobbleMonitor` uses an `NSLock` (`withStateLock`) to synchronize reads and writes to variables accessed concurrently by `pollQueue` and background tasks.
-3. **UI Updates**: All mutations to `@Published` properties and `NotificationCenter` posts intended for UI observation must occur on `DispatchQueue.main` or `@MainActor`.
+3. **UI Updates**: All mutations to `@Published` properties must occur on `DispatchQueue.main` or `@MainActor`.
 4. **Swift 6 Compatibility**: Avoid capturing mutable variables across concurrent boundaries. Always capture local immutable copies (`let newName = info?.name`) before entering escaping closures.
 
 ---
@@ -181,9 +179,8 @@ ls -lt ~/Library/Logs/DiagnosticReports | grep -i LastFM
 - **MenuBarExtra Circular Progress Ring**: Custom vector circle with animated `trim(from: 0, to: scrobbleProgress)` in the menubar label.
 - **Dock vs. Menu Bar Only**: Preference setting toggling `NSApp.setActivationPolicy(.regular)` vs `.accessory` on the fly.
 - **Global Keyboard Accelerators**:
-  - `⌘L`: Love / unlove track
   - `⌘N`: Open Manual Scrobbler sheet
-  - `⌘R`: Refresh scrobbles and active tab
+  - `⌘R`: Refresh: reload local lists and counts and retry plays waiting in the offline queue
   - `⌘1`–`⌘5`: Instant tab navigation
 
 ### 2. Hero Player Polish
@@ -193,24 +190,37 @@ ls -lt ~/Library/Logs/DiagnosticReports | grep -i LastFM
 
 ### 3. Interactive Charts & Milestones
 - **Apple Charts Hover Scrubbing**: `DragGesture` scrub overlay updating a vertical `RuleMark` and pill badge with exact day and scrobble count.
-- **Listening Streak**: Tracks consecutive active listening days backwards from today.
+- **Listening Streak**: Consecutive active listening days counted exactly (no lower bound) backwards from today or yesterday, from local plays.
 - **Milestone Countdown**: Visual progress bar to next 500/1,000 scrobbles with estimated arrival based on current weekly pace.
 
 ### 4. Drill-Downs & In-App Sheets
-- **In-App Entity Inspector**: Slide-over sheet for artists and albums with biographical text, tracklists, tags, playcounts, and Apple Music deep-links.
+- **In-App Entity Inspector**: Sheet for artists and albums built from local plays: your scrobbles, top tracks, and the album's played tracks, plus View on Last.fm and Apple Music links. No bios, tags or listener counts.
 - **Manual Scrobbler**: Modal sheet with live validation and backdated timestamp selection.
-- **Unscrobble Support**: Context menu option to remove play locally and open Last.fm library edit page.
+- **Remove Play & Open Library**: Context menu option that hides the row from Recent for the session (`AppState.removeRecentTrack`) and opens the Last.fm library page. Nothing is deleted from the local history.
 
 ### 5. Social Sharing & Haptics
 - **ImageRenderer Share Cards**: Renders 1200x1200 Retina artwork cards with one-click copy to clipboard or PNG file export.
-- **Native Haptics**: `NSHapticFeedbackManager` triggers on love/unlove, seeking, manual scrobbling, and card copying.
+- **Native Haptics**: `NSHapticFeedbackManager` triggers on seeking, manual scrobbling, and card copying.
 
 ---
 
 ## 9. Agent Skills Catalog (`.agents/skills/`)
 
 - `macos-system-integration`: Guide to MenuBarExtra progress rings, activation policies, haptic performer, ImageRenderer, and keyboard shortcuts.
-- `domain-entity-inspector`: Guide to `InspectorEntity` sheet pattern, Last.fm metadata caching, manual scrobbler workflow, and delete policy.
+- `domain-entity-inspector`: Guide to the `InspectorEntity` sheet over local plays, manual scrobbler workflow, and delete policy.
 - `scrobble-engine`: Background state machine, polling thresholds, and offline resilience.
 - `macos-ui-hig`: Design tokens, materials, and typography guidelines.
 - `lastfm-workflow`: Build, test, and release procedures.
+
+---
+
+## 10. Last.fm API limits
+
+Since 1 December 2026 Last.fm answers every API method except four with error 33 "Pro Required" (HTTP 403), and creating a new API key needs a Pro subscription (existing keys keep scrobbling). The app may call only:
+
+- `auth.getToken`
+- `auth.getSession`
+- `track.scrobble`
+- `track.updateNowPlaying`
+
+**Never add any other Last.fm API method** (no `user.*`, `artist.*`, `album.*`, `track.love`, `track.getInfo`, ...), and never embed a read-only API key. `ProRestrictionTests` scans `Sources/` and fails on any other method name. Everything shown in the UI comes from plays stored by `ScrobbleStatsManager` (recorded when Last.fm accepts a scrobble), refreshed through its `revision`. Artwork comes from Deezer via `ArtworkResolver`, only for visible rows. There is no love/unlove: Open on Last.fm links let users do it on the website. Local numbers can be lower than the Last.fm profile.

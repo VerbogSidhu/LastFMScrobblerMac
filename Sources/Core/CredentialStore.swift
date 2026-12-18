@@ -84,6 +84,16 @@ final class CredentialStore {
         }
     }
 
+    /// The account name that came with the stored session from auth.getSession (or an earlier
+    /// server-verified lookup). Unlike `username`, it never falls back to the plain
+    /// `lastfm_username` preference, which older versions may have filled from user input.
+    var authenticatedUsername: String? {
+        locked {
+            guard sessionKey != nil, let name = defaults.string(forKey: "lastfm_authenticated_username"), !name.isEmpty else { return nil }
+            return name
+        }
+    }
+
     func credentialSnapshot() -> (key: String, secret: String) {
         locked { (apiKey, apiSecret) }
     }

@@ -45,7 +45,7 @@ This document maps the architectural layers, data flows, and component responsib
                                 ▼
 +─────────────────────────────────────────────────────────────+
 |                      Last.fm Web API                        |
-|            (ws.audioscrobbler.com: scrobble, love)          |
+|            (ws.audioscrobbler.com: scrobble, now playing)   |
 +─────────────────────────────────────────────────────────────+
 ```
 
@@ -60,7 +60,6 @@ This document maps the architectural layers, data flows, and component responsib
 4. `MusicDetector` runs AppleScript queries asking Apple Music for the current track name, artist, album, duration, player position, database ID, and state.
 5. If the track changed:
    - Publishes new metadata immediately to `@Published` properties on `MainActor`.
-   - Posts `Notification.Name.trackDidChange` to trigger a UI refresh of recent tracks.
    - Dispatches `updateNowPlaying` to Last.fm.
 
 ### 2. Scrobbling & Persistence

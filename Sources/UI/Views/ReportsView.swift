@@ -1,14 +1,13 @@
 import SwiftUI
 import Charts
 
-/// Listening reports view — generates and displays a report from the Last.fm API.
+/// Listening reports view — generates and displays a report from the plays stored on this Mac.
 struct ReportsView: View {
     @EnvironmentObject var appState: AppState
     @State private var selectedPeriod: TimePeriod = .month
     @State private var report: ListeningReport?
     @State private var isGenerating = false
     @State private var currentTask: Task<Void, Never>?
-    @State private var errorMessage: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -50,8 +49,6 @@ struct ReportsView: View {
 
             if isGenerating {
                 LoadingState(message: "Generating report…")
-            } else if let errorMessage {
-                ErrorState(message: errorMessage) { generateReport() }
             } else if let report {
                 ScrollView {
                     VStack(alignment: .leading, spacing: DS.Spacing.xxl) {
@@ -98,29 +95,29 @@ struct ReportsView: View {
         }
         .onAppear { generateReport() }
         .onDisappear { currentTask?.cancel() }
-        .onReceive(NotificationCenter.default.publisher(for: .dashboardDidRefresh)) { _ in generateReport() }
+        .onChange(of: appState.statsManager.revision) { _ in generateReport() }
+        .onChange(of: appState.refreshGeneration) { _ in generateReport() }
     }
 
     private func generateReport() {
         currentTask?.cancel()
-        isGenerating = true
-        report = nil
-        errorMessage = nil
-
         let period = selectedPeriod
+        // A new play refreshes the same period in place; another period starts from the loading state.
+        if report?.period != period { report = nil }
+        isGenerating = report == nil
+        let manager = appState.statsManager
 
         currentTask = Task {
             do {
-                let newReport = try await ListeningReport.generate(username: Constants.lastFMUsername, service: appState.service, period: period)
+                // Counting every stored play is real work, so it stays off the main thread.
+                let newReport = try await Task.detached(priority: .userInitiated) {
+                    try await ListeningReport.generate(records: manager.allRecords(), period: period)
+                }.value
                 guard !Task.isCancelled, selectedPeriod == period else { return }
                 report = newReport
                 isGenerating = false
-            } catch is CancellationError {
-                // The replacement task owns the loading state.
             } catch {
-                guard !Task.isCancelled, selectedPeriod == period else { return }
-                errorMessage = error.localizedDescription
-                isGenerating = false
+                // Only cancellation can fail here; the replacement task owns the loading state.
             }
         }
     }

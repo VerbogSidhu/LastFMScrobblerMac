@@ -2,84 +2,63 @@ import Foundation
 
 // MARK: - Domain Models
 
-struct RecentTrack: Identifiable, Codable {
-    let id = UUID()
+/// A play shown in lists. Every row comes from a play stored on this Mac.
+struct RecentTrack: Identifiable {
+    /// Stable for rows that come from a local record (it is the record's ID); random otherwise.
+    let id: UUID
     let name: String
     let artist: String
     let album: String
     let imageURL: String?
+    /// Unix seconds as text, like Last.fm's `uts`.
     let date: String?
     let nowPlaying: Bool
-    
-    enum CodingKeys: String, CodingKey {
-        case name
-        case artist
-        case album
-        case imageURL = "image"
-        case date
-        case nowPlaying = "@attr"
+    /// The local `ScrobbleRecord` this row was built from, if any.
+    let recordID: UUID?
+
+    init(name: String, artist: String, album: String, imageURL: String?, date: String?,
+         nowPlaying: Bool, recordID: UUID? = nil) {
+        self.id = recordID ?? UUID()
+        self.name = name; self.artist = artist; self.album = album
+        self.imageURL = imageURL; self.date = date; self.nowPlaying = nowPlaying
+        self.recordID = recordID
     }
+
+    /// Bridges a locally stored play. `date` carries Unix seconds.
+    init(record: ScrobbleRecord) {
+        self.init(name: record.track, artist: record.artist, album: record.album, imageURL: nil,
+                  date: String(Int(record.timestamp.timeIntervalSince1970)), nowPlaying: false,
+                  recordID: record.id)
+    }
+
+    /// The moment this play started, parsed from `date`.
+    var playedAt: Date? { date.flatMap(TimeInterval.init).map(Date.init(timeIntervalSince1970:)) }
 }
 
-struct TopArtist: Identifiable, Codable {
-    let id = UUID()
+struct TopArtist: Identifiable {
+    var id: String { name.lowercased() }
     let name: String
     let playcount: Int
     let imageURL: String?
     let rank: Int?
-    
-    enum CodingKeys: String, CodingKey {
-        case name
-        case playcount
-        case imageURL = "image"
-        case rank
-    }
 }
 
-struct TopAlbum: Identifiable, Codable {
-    let id = UUID()
+struct TopAlbum: Identifiable {
+    var id: String { artist.lowercased() + "\u{1F}" + name.lowercased() }
     let name: String
     let artist: String
     let playcount: Int
     let imageURL: String?
     let rank: Int?
-    
-    enum CodingKeys: String, CodingKey {
-        case name
-        case artist
-        case playcount
-        case imageURL = "image"
-        case rank
-    }
 }
 
 struct TopTrack: Identifiable {
-    let id = UUID()
+    var id: String { artist.lowercased() + "\u{1F}" + name.lowercased() }
     let name: String
     let artist: String
     let playcount: Int
     let imageURL: String?
     let rank: Int?
-}
-
-struct UserInfo: Codable {
-    let name: String
-    let realname: String?
-    let imageURL: String?
-    let playcount: Int
-    let artistCount: String
-    let albumCount: String
-    let trackCount: String
-    
-    enum CodingKeys: String, CodingKey {
-        case name
-        case realname
-        case imageURL = "image"
-        case playcount
-        case artistCount = "artist_count"
-        case albumCount = "album_count"
-        case trackCount = "track_count"
-    }
 }
 
 // MARK: - Stats Period
@@ -118,36 +97,4 @@ enum InspectorEntity: Identifiable, Equatable {
         case .album(let artist, let album): return "album_\(artist)_\(album)"
         }
     }
-}
-
-struct ArtistDetailInfo {
-    let name: String
-    let playcount: Int
-    let listeners: Int
-    let userPlaycount: Int?
-    let bioSummary: String
-    let tags: [String]
-    let topTracks: [TopTrack]
-    let imageURL: String?
-    let webURL: URL?
-}
-
-struct AlbumDetailInfo {
-    let name: String
-    let artist: String
-    let playcount: Int
-    let listeners: Int
-    let userPlaycount: Int?
-    let wikiSummary: String?
-    let releaseDate: String?
-    let tracks: [AlbumTrackInfo]
-    let imageURL: String?
-    let webURL: URL?
-}
-
-struct AlbumTrackInfo: Identifiable {
-    let id = UUID()
-    let name: String
-    let duration: Int
-    let rank: Int
 }

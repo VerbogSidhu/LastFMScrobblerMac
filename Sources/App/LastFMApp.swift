@@ -26,6 +26,7 @@ struct LastFMApp: App {
         .windowStyle(.hiddenTitleBar)
         .windowResizability(.contentSize)
         .defaultSize(width: 1000, height: 700)
+        .commands { AppCommands(appState: appState) }
 
         MenuBarExtra {
             MenuBarPopoverContent(appState: appState)

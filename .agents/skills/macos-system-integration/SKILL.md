@@ -78,7 +78,7 @@ macOS Trackpads (Force Touch) support native haptic clicks via `NSHapticFeedback
 ```swift
 import AppKit
 
-// Subtle standard click (e.g. Love track, Copy, Tab switch)
+// Subtle standard click (e.g. Copy, Tab switch)
 NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .now)
 
 // Precise snap/alignment click (e.g. Scrubber reaching threshold or drag release)
@@ -136,13 +136,10 @@ Define keyboard accelerators that execute actions anywhere in the active window 
 ```swift
 .background(
     Group {
-        Button("") { appState.scrobbleMonitor.toggleLoveCurrentTrack() }
-            .keyboardShortcut("l", modifiers: [.command])
-
         Button("") { appState.showManualScrobble = true }
             .keyboardShortcut("n", modifiers: [.command])
 
-        Button("") { appState.refreshRecentTracks() }
+        Button("") { appState.loadAll() }
             .keyboardShortcut("r", modifiers: [.command])
 
         Button("") { appState.selectedTab = .recent }

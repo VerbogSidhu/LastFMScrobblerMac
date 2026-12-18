@@ -38,7 +38,7 @@ struct AccountSettingsView: View {
                 }
             }
 
-            Text("The account you authorize in your browser is used for both your dashboard and scrobbles. Disconnect to switch accounts.")
+            Text("The account you authorize in your browser is used for your scrobbles. Disconnect to switch accounts.")
                 .font(DS.Fonts.caption(11))
                 .foregroundStyle(DS.Colors.textSecondary)
                 .fixedSize(horizontal: false, vertical: true)

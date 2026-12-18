@@ -4,46 +4,53 @@ struct TopAlbumsView: View {
     @EnvironmentObject var appState: AppState
 
     @State private var selectedPeriod: StatsPeriod = .overall
-    @State private var albums: [TopAlbum] = []
-    @State private var isLoadingPeriod = false
-
-    var displayAlbums: [TopAlbum] {
-        albums.isEmpty ? appState.topAlbums : albums
-    }
+    @StateObject private var loader = ChartPeriodLoader<TopAlbum>()
 
     var body: some View {
         VStack(spacing: DS.Spacing.lg) {
             // Period Filter Pills
-            HStack(spacing: 6) {
-                ForEach(StatsPeriod.allCases) { period in
-                    Button {
-                        withAnimation(.easeInOut(duration: 0.2)) {
-                            selectedPeriod = period
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(StatsPeriod.allCases) { period in
+                        Button {
+                            withAnimation(.easeInOut(duration: 0.2)) {
+                                selectedPeriod = period
+                            }
+                            loadPeriod()
+                        } label: {
+                            Text(period.label)
+                                .font(DS.Fonts.caption(11).weight(selectedPeriod == period ? .semibold : .regular))
+                                .foregroundStyle(selectedPeriod == period ? .white : DS.Colors.textSecondary)
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 4)
+                                .background(
+                                    selectedPeriod == period ? appState.accentColor.opacity(0.3) : Color.white.opacity(0.04),
+                                    in: Capsule()
+                                )
+                                .overlay(
+                                    Capsule()
+                                        .stroke(selectedPeriod == period ? appState.accentColor : Color.clear, lineWidth: 1)
+                                )
                         }
-                        loadPeriod(period)
-                    } label: {
-                        Text(period.label)
-                            .font(DS.Fonts.caption(11).weight(selectedPeriod == period ? .semibold : .regular))
-                            .foregroundStyle(selectedPeriod == period ? .white : DS.Colors.textSecondary)
-                            .padding(.horizontal, 10)
-                            .padding(.vertical, 4)
-                            .background(
-                                selectedPeriod == period ? appState.accentColor.opacity(0.3) : Color.white.opacity(0.04),
-                                in: Capsule()
-                            )
-                            .overlay(
-                                Capsule()
-                                    .stroke(selectedPeriod == period ? appState.accentColor : Color.clear, lineWidth: 1)
-                            )
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(period.label)
+                        .accessibilityAddTraits(selectedPeriod == period ? .isSelected : [])
                     }
-                    .buttonStyle(.plain)
                 }
-                Spacer()
             }
             .padding(.horizontal, DS.Spacing.xxxl)
 
             // Content Grid
-            if appState.isLoading || isLoadingPeriod {
+            if appState.accountName.isEmpty {
+                VStack(spacing: DS.Spacing.xl) {
+                    EmptyState(icon: "person.crop.circle", title: "Connect to Last.fm",
+                               subtitle: "Connect your account to see your top albums.")
+                    SecondaryButton(title: "Open Settings", icon: "gearshape") {
+                        appState.showSettings = true
+                    }
+                }
+                .frame(minHeight: 220)
+            } else if loader.isLoading && loader.items.isEmpty {
                 LazyVGrid(columns: DS.Layout.gridColumns, spacing: DS.Spacing.lg) {
                     ForEach(0..<6, id: \.self) { _ in
                         SkeletonGridCard()
@@ -51,15 +58,19 @@ struct TopAlbumsView: View {
                 }
                 .padding(.horizontal, DS.Spacing.xxxl)
                 .padding(.bottom, DS.Spacing.xxxl)
-            } else if displayAlbums.isEmpty {
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Loading top albums")
+            } else if loader.items.isEmpty {
                 EmptyState(
                     icon: "square.stack",
-                    title: "No albums yet",
-                    subtitle: "Your top albums will appear here once you start scrobbling."
+                    title: "No albums for this period",
+                    subtitle: "No album plays were found for \(selectedPeriod.label.lowercased()). Try another period or scrobble some music."
                 )
+                .frame(minHeight: 220)
+                .padding(.horizontal, DS.Spacing.xxxl)
             } else {
                 LazyVGrid(columns: DS.Layout.gridColumns, spacing: DS.Spacing.lg) {
-                    ForEach(displayAlbums) { album in
+                    ForEach(loader.items) { album in
                         AlbumCard(album: album)
                     }
                 }
@@ -67,27 +78,19 @@ struct TopAlbumsView: View {
                 .padding(.bottom, DS.Spacing.xxxl)
             }
         }
-        .onAppear {
-            if albums.isEmpty {
-                albums = appState.topAlbums
-            }
-        }
+        .onAppear(perform: loadPeriod)
+        // New or removed plays change the lists; the old list stays up until the new one is ready.
+        .onChange(of: appState.statsManager.revision) { _ in loadPeriod() }
+        .onChange(of: appState.refreshGeneration) { _ in loadPeriod() }
+        .onChange(of: appState.accountName) { _ in loadPeriod() }
+        .onDisappear { loader.cancel() }
     }
 
-    private func loadPeriod(_ period: StatsPeriod) {
-        isLoadingPeriod = true
-        Task {
-            do {
-                let fetched = try await appState.service.getTopAlbums(username: Constants.lastFMUsername, limit: 12, period: period.rawValue)
-                await MainActor.run {
-                    self.albums = fetched
-                    self.isLoadingPeriod = false
-                }
-            } catch {
-                await MainActor.run {
-                    self.isLoadingPeriod = false
-                }
-            }
+    private func loadPeriod() {
+        guard !appState.accountName.isEmpty else { loader.cancel(); return }
+        let manager = appState.statsManager
+        loader.load(period: selectedPeriod) { period in
+            manager.topAlbums(for: period, limit: 12)
         }
     }
 }

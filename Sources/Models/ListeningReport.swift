@@ -1,6 +1,6 @@
 import Foundation
 
-/// A complete report from one fixed UTC query interval. Preview limits never affect totals.
+/// A complete report over plays stored on this Mac, for one fixed interval. Preview limits never affect totals.
 struct ListeningReport: Identifiable {
     let id = UUID()
     let period: TimePeriod
@@ -19,32 +19,72 @@ struct ListeningReport: Identifiable {
     let peakDay: (date: Date, count: Int)?
     let averagePerDay: Double
 
-    static func generate(username: String, service: LastFMService, period: TimePeriod,
-                         now: Date = Date(), calendar: Calendar = .current) async throws -> ListeningReport {
+    /// Builds a report from locally stored plays. Pure and `Sendable`-friendly: pass in
+    /// `ScrobbleStatsManager.allRecords()` and call it from any actor or a detached task.
+    static func generate(records: [ScrobbleRecord], period: TimePeriod, now: Date = Date(),
+                         calendar: Calendar = .current) async throws -> ListeningReport {
         let range = period.dateRange(endingAt: now, calendar: calendar)
-        let tracks = try await service.getTracks(username: username, from: range.start, to: range.end)
-        try Task.checkCancellation()
+        var tracks: [RecentTrack] = []
+        for (index, record) in records.enumerated() {
+            if index.isMultiple(of: 500) { try Task.checkCancellation() }
+            guard record.timestamp >= range.start && record.timestamp <= range.end else { continue }
+            tracks.append(RecentTrack(record: record))
+        }
         return try build(tracks: tracks, period: period, range: range, calendar: calendar)
     }
 
-    private struct MediaKey: Hashable { let name: String; let artist: String }
+    /// Names compare like `ScrobbleStatsManager`'s queries: trimmed and case-insensitive. The
+    /// spelling shown is the most recently played one.
+    private struct Tally {
+        var name: String
+        var artist: String
+        var count: Int
+        var latest: Date
+        let sortName: String
+        let sortArtist: String
+    }
+
+    private static func normalized(_ value: String) -> String {
+        value.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private static func add(_ tallies: inout [String: Tally], name: String, artist: String, date: Date) {
+        let sortName = normalized(name)
+        guard !sortName.isEmpty else { return }
+        let sortArtist = normalized(artist)
+        let key = sortName + "\u{1F}" + sortArtist
+        if var existing = tallies[key] {
+            existing.count += 1
+            if date > existing.latest { existing.latest = date; existing.name = name; existing.artist = artist }
+            tallies[key] = existing
+        } else {
+            tallies[key] = Tally(name: name, artist: artist, count: 1, latest: date, sortName: sortName, sortArtist: sortArtist)
+        }
+    }
+
+    private static func ranked(_ tallies: [String: Tally]) -> [Tally] {
+        tallies.values.sorted {
+            if $0.count != $1.count { return $0.count > $1.count }
+            if $0.sortName != $1.sortName { return $0.sortName < $1.sortName }
+            return $0.sortArtist < $1.sortArtist
+        }
+    }
 
     static func build(tracks: [RecentTrack], period: TimePeriod, range: DateInterval,
                       calendar: Calendar = .current) throws -> ListeningReport {
-        var artists: [String: Int] = [:]
-        var albums: [MediaKey: Int] = [:]
-        var titles: [MediaKey: Int] = [:]
+        var artists: [String: Tally] = [:]
+        var albums: [String: Tally] = [:]
+        var titles: [String: Tally] = [:]
         var daily: [Date: Int] = [:]
         var timestamps: [Date] = []
         for (index, track) in tracks.enumerated() {
             if index.isMultiple(of: 200) { try Task.checkCancellation() }
-            guard !track.nowPlaying, let uts = track.date, let value = TimeInterval(uts) else { continue }
-            let date = Date(timeIntervalSince1970: value)
+            guard !track.nowPlaying, let date = track.playedAt else { continue }
             guard date >= range.start && date <= range.end else { continue }
             timestamps.append(date)
-            artists[track.artist, default: 0] += 1
-            if !track.album.isEmpty { albums[MediaKey(name: track.album, artist: track.artist), default: 0] += 1 }
-            titles[MediaKey(name: track.name, artist: track.artist), default: 0] += 1
+            add(&artists, name: track.artist, artist: "", date: date)
+            add(&albums, name: track.album, artist: track.artist, date: date)
+            add(&titles, name: track.name, artist: track.artist, date: date)
             daily[calendar.startOfDay(for: date), default: 0] += 1
         }
         let start = period == .allTime ? calendar.startOfDay(for: timestamps.min() ?? range.end) : range.start
@@ -71,18 +111,13 @@ struct ListeningReport: Identifiable {
             guard let next = calendar.date(byAdding: unit, value: 1, to: date), next > date else { break }
             date = next
         }
-        let rankedArtists = artists.sorted { $0.value == $1.value ? $0.key < $1.key : $0.value > $1.value }
-        func ranked(_ counts: [MediaKey: Int]) -> [(name: String, artist: String, count: Int)] {
-            counts.sorted { lhs, rhs in
-                if lhs.value != rhs.value { return lhs.value > rhs.value }
-                return (lhs.key.name, lhs.key.artist) < (rhs.key.name, rhs.key.artist)
-            }.prefix(10).map { (name: $0.key.name, artist: $0.key.artist, count: $0.value) }
-        }
         let peak = daily.sorted { lhs, rhs in lhs.value == rhs.value ? lhs.key < rhs.key : lhs.value > rhs.value }.first
         return ListeningReport(period: period, generatedAt: range.end, totalScrobbles: timestamps.count,
             uniqueArtists: artists.count, uniqueAlbums: albums.count, uniqueTracks: titles.count,
-            topArtists: rankedArtists.prefix(10).map { (name: $0.key, count: $0.value) },
-            topAlbums: ranked(albums), topTracks: ranked(titles), scrobblesPerDay: filled,
+            topArtists: ranked(artists).prefix(10).map { (name: $0.name, count: $0.count) },
+            topAlbums: ranked(albums).prefix(10).map { (name: $0.name, artist: $0.artist, count: $0.count) },
+            topTracks: ranked(titles).prefix(10).map { (name: $0.name, artist: $0.artist, count: $0.count) },
+            scrobblesPerDay: filled,
             chartUnit: unit, range: chartRange, peakDay: peak.map { (date: $0.key, count: $0.value) },
             averagePerDay: Double(timestamps.count) / Double(dayCount))
     }
