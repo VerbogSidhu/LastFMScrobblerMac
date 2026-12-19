@@ -37,6 +37,9 @@ final class OverlaySettings: ObservableObject {
     @Published var showNextLine: Bool { didSet { defaults.set(showNextLine, forKey: "lyrics_showNextLine") } }
     /// On by default: the card fades out when Music pauses or stops, and back in when it plays.
     @Published var autoHideWhenPaused: Bool { didSet { defaults.set(autoHideWhenPaused, forKey: "lyrics_autoHideWhenPaused") } }
+    /// On by default: the card hides for songs with no lyrics (or instrumentals) and
+    /// comes back when a song with lyrics plays.
+    @Published var hideWhenNoLyrics: Bool { didSet { defaults.set(hideWhenNoLyrics, forKey: "lyrics_hideWhenNoLyrics") } }
     /// On: clicks pass straight through the overlay. Off: you can drag it around.
     @Published var clickThrough: Bool { didSet { defaults.set(clickThrough, forKey: "lyrics_clickThrough") } }
     /// Which player to read lyrics timing from. Automatic picks whichever is playing.
@@ -58,6 +61,7 @@ final class OverlaySettings: ObservableObject {
             "lyrics_isVisible": true,
             "lyrics_showNextLine": true,
             "lyrics_autoHideWhenPaused": true,
+            "lyrics_hideWhenNoLyrics": true,
             "lyrics_clickThrough": true,
             "lyrics_player": PlayerChoice.auto.rawValue,
         ])
@@ -66,6 +70,7 @@ final class OverlaySettings: ObservableObject {
         isVisible = defaults.bool(forKey: "lyrics_isVisible")
         showNextLine = defaults.bool(forKey: "lyrics_showNextLine")
         autoHideWhenPaused = defaults.bool(forKey: "lyrics_autoHideWhenPaused")
+        hideWhenNoLyrics = defaults.bool(forKey: "lyrics_hideWhenNoLyrics")
         clickThrough = defaults.bool(forKey: "lyrics_clickThrough")
         player = PlayerChoice(rawValue: defaults.string(forKey: "lyrics_player") ?? "") ?? .auto
         ciderToken = defaults.string(forKey: CiderBridge.tokenDefaultsKey) ?? ""

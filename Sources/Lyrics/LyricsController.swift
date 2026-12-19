@@ -24,6 +24,17 @@ final class LyricsController: ObservableObject {
             case .offline: return "Couldn't reach the lyrics service"
             }
         }
+
+        /// With "Hide when there are no lyrics" on, the card stays hidden in these states:
+        /// nothing was found, it's an instrumental, or we're still looking (so a song
+        /// without lyrics doesn't flash "Looking for lyrics…" before vanishing).
+        /// Offline stays visible so you know why nothing shows.
+        var hidesCardWithoutLyrics: Bool {
+            switch self {
+            case .noLyrics, .instrumental, .searching: return true
+            case .idle, .synced, .estimated, .offline: return false
+            }
+        }
     }
 
     @Published private(set) var playback: PlaybackState = .notRunning
