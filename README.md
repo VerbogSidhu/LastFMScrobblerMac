@@ -1,7 +1,7 @@
 # LastFM Scrobbler for Mac — V1.00
 
 ai slop readme below
-i used mimo v2.5 for like 99% of it and got gemini 3.8 flash to improve the ui a bunch and then 6.1 sol to fix a bunch of bugs
+i used mimo v2.5 for like 99% of it and got gemini 3.8 flash to improve the ui a bunch and then 6.1 sol to fix a bunch of bugs. also used opus 5.5 to add a lyric overlay feature and used opus 5.5 to adjust the app in accordance to the new last.fm api changes
 
 A native macOS app that scrobbles Apple Music to Last.fm and shows your recent plays, top artists, albums, statistics, and reports, all built from the plays this Mac recorded.
 
