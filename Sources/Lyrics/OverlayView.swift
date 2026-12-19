@@ -32,17 +32,25 @@ struct OverlayView: View {
         .animation(shouldShow ? Motion.appear : Motion.disappear, value: shouldShow)
     }
 
+    /// With "Hide when there are no lyrics" on, it also stays hidden for a song with no
+    /// lyrics and comes back as soon as one with lyrics plays.
     /// With auto-hide on, the card blurs away a moment after Music pauses, stops or
     /// quits, and comes back the moment it plays. Until the first song after launch
     /// it shows "Waiting for Apple Music" so you can see the app is running.
     private var shouldShow: Bool {
         guard settings.isVisible else { return false }
-        // A Cider API problem stays on screen so you know why nothing shows.
+        // A Cider API problem or missing permission stays on screen so you know why
+        // nothing shows.
         if lyrics.activeSourceID == "cider" {
-            if lyrics.ciderError != nil || !settings.autoHideWhenPaused { return true }
-        } else if lyrics.needsPermission || !settings.autoHideWhenPaused {
+            if lyrics.ciderError != nil { return true }
+        } else if lyrics.needsPermission {
             return true
         }
+        // No lyrics for this song: get out of the way until one with lyrics plays.
+        if settings.hideWhenNoLyrics, lyrics.track != nil, lyrics.status.hidesCardWithoutLyrics {
+            return false
+        }
+        if !settings.autoHideWhenPaused { return true }
         if !lyrics.hasSeenTrack { return true }
         return !lyrics.isIdle
     }
