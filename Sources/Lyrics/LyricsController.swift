@@ -35,6 +35,10 @@ final class LyricsController: ObservableObject {
             case .idle, .synced, .estimated, .offline: return false
             }
         }
+
+        /// True when the lines are plain lyrics spread across the song at guessed times.
+        /// With "Hide when timing is approximate" on, the card stays hidden in this state.
+        var hasApproximateTiming: Bool { self == .estimated }
     }
 
     @Published private(set) var playback: PlaybackState = .notRunning

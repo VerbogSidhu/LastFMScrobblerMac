@@ -16,4 +16,13 @@ struct LyricsCardVisibilityTests {
         #expect(!LyricsController.Status.offline.hidesCardWithoutLyrics)
         #expect(!LyricsController.Status.idle.hidesCardWithoutLyrics)
     }
+    @Test func testApproximateTimingIsRecognised() {
+        #expect(LyricsController.Status.estimated.hasApproximateTiming)
+        #expect(!LyricsController.Status.synced.hasApproximateTiming)
+        #expect(!LyricsController.Status.noLyrics.hasApproximateTiming)
+        #expect(!LyricsController.Status.instrumental.hasApproximateTiming)
+        #expect(!LyricsController.Status.searching.hasApproximateTiming)
+        #expect(!LyricsController.Status.offline.hasApproximateTiming)
+        #expect(!LyricsController.Status.idle.hasApproximateTiming)
+    }
 }

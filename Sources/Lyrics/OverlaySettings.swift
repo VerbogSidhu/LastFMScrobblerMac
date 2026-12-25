@@ -40,6 +40,9 @@ final class OverlaySettings: ObservableObject {
     /// On by default: the card hides for songs with no lyrics (or instrumentals) and
     /// comes back when a song with lyrics plays.
     @Published var hideWhenNoLyrics: Bool { didSet { defaults.set(hideWhenNoLyrics, forKey: "lyrics_hideWhenNoLyrics") } }
+    /// On by default: the card hides when a song only has unsynced lyrics whose line
+    /// timing is estimated, instead of showing a guess.
+    @Published var hideWhenApproximateTiming: Bool { didSet { defaults.set(hideWhenApproximateTiming, forKey: "lyrics_hideWhenApproximateTiming") } }
     /// On: clicks pass straight through the overlay. Off: you can drag it around.
     @Published var clickThrough: Bool { didSet { defaults.set(clickThrough, forKey: "lyrics_clickThrough") } }
     /// Which player to read lyrics timing from. Automatic picks whichever is playing.
@@ -62,6 +65,7 @@ final class OverlaySettings: ObservableObject {
             "lyrics_showNextLine": true,
             "lyrics_autoHideWhenPaused": true,
             "lyrics_hideWhenNoLyrics": true,
+            "lyrics_hideWhenApproximateTiming": true,
             "lyrics_clickThrough": true,
             "lyrics_player": PlayerChoice.auto.rawValue,
         ])
@@ -71,6 +75,7 @@ final class OverlaySettings: ObservableObject {
         showNextLine = defaults.bool(forKey: "lyrics_showNextLine")
         autoHideWhenPaused = defaults.bool(forKey: "lyrics_autoHideWhenPaused")
         hideWhenNoLyrics = defaults.bool(forKey: "lyrics_hideWhenNoLyrics")
+        hideWhenApproximateTiming = defaults.bool(forKey: "lyrics_hideWhenApproximateTiming")
         clickThrough = defaults.bool(forKey: "lyrics_clickThrough")
         player = PlayerChoice(rawValue: defaults.string(forKey: "lyrics_player") ?? "") ?? .auto
         ciderToken = defaults.string(forKey: CiderBridge.tokenDefaultsKey) ?? ""

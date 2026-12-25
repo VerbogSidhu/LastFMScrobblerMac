@@ -50,6 +50,10 @@ struct OverlayView: View {
         if settings.hideWhenNoLyrics, lyrics.track != nil, lyrics.status.hidesCardWithoutLyrics {
             return false
         }
+        // Unsynced lyrics with guessed line timing: don't show a guess.
+        if settings.hideWhenApproximateTiming, lyrics.track != nil, lyrics.status.hasApproximateTiming {
+            return false
+        }
         if !settings.autoHideWhenPaused { return true }
         if !lyrics.hasSeenTrack { return true }
         return !lyrics.isIdle

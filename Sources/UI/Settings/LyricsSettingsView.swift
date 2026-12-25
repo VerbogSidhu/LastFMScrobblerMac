@@ -28,6 +28,8 @@ private struct LyricsSettingsContent: View {
                         Divider().background(DS.Colors.inputBorder)
                         toggleRow("Hide when there are no lyrics", "Hide the card for songs with no lyrics or instrumentals, and bring it back when a song with lyrics plays", $settings.hideWhenNoLyrics)
                         Divider().background(DS.Colors.inputBorder)
+                        toggleRow("Hide when timing is approximate", "Hide the card for unsynced lyrics, where the line timing is only a guess", $settings.hideWhenApproximateTiming)
+                        Divider().background(DS.Colors.inputBorder)
                         toggleRow("Show next line", "The upcoming line, smaller and dimmer", $settings.showNextLine)
                         Divider().background(DS.Colors.inputBorder)
                         toggleRow("Lock position", "Clicks pass through the card. Turn off to drag it somewhere else", $settings.clickThrough)
