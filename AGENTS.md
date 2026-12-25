@@ -231,3 +231,13 @@ Since 1 December 2026 Last.fm answers every API method except four with error 33
 - `track.updateNowPlaying`
 
 **Never add any other Last.fm API method** (no `user.*`, `artist.*`, `album.*`, `track.love`, `track.getInfo`, ...), and never embed a read-only API key. `ProRestrictionTests` scans `Sources/` and fails on any other method name. Everything shown in the UI comes from plays stored by `ScrobbleStatsManager` (recorded when Last.fm accepts a scrobble), refreshed through its `revision`. Artwork comes from Deezer via `ArtworkResolver`, only for visible rows. There is no love/unlove: Open on Last.fm links let users do it on the website. Local numbers can be lower than the Last.fm profile.
+
+---
+
+## 11. Discord Social SDK
+
+- The SDK is licensed and **must never be committed**. `scripts/setup-discord-sdk.sh` copies it into the git-ignored `Vendor/discord_social_sdk`. The app must keep building without it.
+- `Package.swift` adds the `CDiscordSDK` module (`Support/CDiscordSDK`, the SDK's C API) and defines `DISCORD_SOCIAL_SDK` when the library is present. Only `Services/DiscordSocialClient.swift` may import it.
+- `Core/DiscordPresenceController.swift` mirrors `ScrobbleMonitor` to Discord; `Models/DiscordPresence.swift` applies Discord's field limits. Rich Presence works without sign-in: never call the SDK's `Connect`.
+- Tracks with a bundled cover (`Services/LocalCoverService.swift`, e.g. Push by Jane Remover or any track on status update music by leroy) skip the Deezer lookup. Discord can only load a public https image, so covers in `Resources/` are committed to the public repository and referenced by their `raw.githubusercontent.com` addresses.
+- The SDK's success callback means the update was accepted, not that Discord displayed it.

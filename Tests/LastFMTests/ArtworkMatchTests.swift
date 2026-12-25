@@ -20,4 +20,24 @@ struct ArtworkMatchTests {
                     row(artist: "Artist", album: "Album", cover: "https://image.invalid/b.jpg")]
         #expect(ArtistImageService.matchingCover(in: rows, artist: "Artist", album: "", track: "Intro") == nil)
     }
+    @Test(arguments: ["Album - Single", "Album - EP"])
+    func appleMusicReleaseSuffixMatchesThePlainTitle(album: String) {
+        let rows = [row(artist: "Artist", album: "Album", cover: "https://image.invalid/right.jpg"),
+                    row(artist: "Artist", album: "Album (Deluxe)", cover: "https://image.invalid/wrong.jpg")]
+        #expect(ArtistImageService.matchingCover(in: rows, artist: "Artist", album: album, track: "Intro") == "https://image.invalid/right.jpg")
+    }
+    @Test func songTitleSeparatesReleasesWithTheSameName() {
+        let rows = [row(artist: "Artist", album: "Misplace", track: "Misplace ★", cover: "https://image.invalid/star.jpg"),
+                    row(artist: "Artist", album: "Misplace", track: "misplace", cover: "https://image.invalid/plain.jpg")]
+        func cover(_ track: String) -> String? {
+            ArtistImageService.matchingCover(in: rows, artist: "Artist", album: "Misplace - Single", track: track)
+        }
+        #expect(cover("Misplace ★") == "https://image.invalid/star.jpg")
+        #expect(cover("Other") == nil)
+        #expect(cover("") == nil)
+    }
+    @Test func suffixIsOnlyRemovedFromTheEnd() {
+        #expect(ArtistImageService.withoutReleaseSuffix("Single") == "Single")
+        #expect(ArtistImageService.withoutReleaseSuffix("My - Single Life") == "My - Single Life")
+    }
 }

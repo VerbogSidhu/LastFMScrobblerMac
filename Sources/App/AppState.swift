@@ -26,6 +26,7 @@ final class AppState: ObservableObject {
     let statsManager: ScrobbleStatsManager
     /// The picture the user chose for the connected account (Last.fm no longer provides one).
     let profilePictures: ProfilePictureStore
+    let discordPresence: DiscordPresenceController
     private let openURL: (URL) -> Void
     /// The floating lyrics card (formerly the separate Lyrics Overlay app).
     let lyricsSettings: OverlaySettings
@@ -50,12 +51,14 @@ final class AppState: ObservableObject {
     init(scrobbleMonitor: ScrobbleMonitor? = nil,
          statsManager: ScrobbleStatsManager? = nil,
          profilePictures: ProfilePictureStore? = nil,
+         discordPresence: DiscordPresenceController? = nil,
          openURL: @escaping (URL) -> Void = { NSWorkspace.shared.open($0) }) {
         let monitor = scrobbleMonitor ?? ScrobbleMonitor()
         let stats = statsManager ?? ScrobbleStatsManager()
         self.scrobbleMonitor = monitor
         self.statsManager = stats
         self.profilePictures = profilePictures ?? ProfilePictureStore()
+        self.discordPresence = discordPresence ?? DiscordPresenceController()
         self.openURL = openURL
         let lyricsSettings = OverlaySettings()
         self.lyricsSettings = lyricsSettings
@@ -85,6 +88,7 @@ final class AppState: ObservableObject {
         guard !started else { return }
         started = true
         scrobbleMonitor.setup()
+        discordPresence.start(monitor: scrobbleMonitor)
         if scrobbleMonitor.authStatus == .authenticated {
             // Existing installations should not be forced through onboarding again.
             UserDefaults.standard.set(true, forKey: "lastfm_setup_complete")

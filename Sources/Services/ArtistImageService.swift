@@ -60,7 +60,7 @@ actor ArtistImageService {
         let cacheKey = "cover-v3:" + ((try? JSONEncoder().encode(parts)).flatMap { String(data: $0, encoding: .utf8) } ?? "")
         if let cached = cache[cacheKey] { return cached }
         var components = URLComponents(string: "https://api.deezer.com/search")!
-        components.queryItems = [URLQueryItem(name: "q", value: "\(artist) \(album.isEmpty ? track : album)")]
+        components.queryItems = [URLQueryItem(name: "q", value: "\(artist) \(album.isEmpty ? track : Self.withoutReleaseSuffix(album))")]
         guard let url = components.url else { return nil }
         do {
             let (data, response) = try await session.data(from: url)
@@ -81,21 +81,37 @@ actor ArtistImageService {
                 .split(whereSeparator: \.isWhitespace).joined(separator: " ")
         }
         guard !artist.isEmpty else { return nil }
-        let matches = rows.compactMap { row -> String? in
+        let wanted = normalized(album)
+        let wantedRelease = normalized(withoutReleaseSuffix(album))
+        let matches = rows.compactMap { row -> (cover: String, exact: Bool, title: String)? in
             guard let candidateArtist = (row["artist"] as? [String: Any])?["name"] as? String,
                   normalized(candidateArtist) == normalized(artist),
                   let candidate = row["album"] as? [String: Any] else { return nil }
             if !album.isEmpty {
-                guard let title = candidate["title"] as? String, normalized(title) == normalized(album) else { return nil }
+                guard let title = candidate["title"] as? String, [wanted, wantedRelease].contains(normalized(title)) else { return nil }
             } else {
                 guard let title = row["title"] as? String, normalized(title) == normalized(track) else { return nil }
             }
             let cover = (candidate["cover_xl"] as? String) ?? (candidate["cover_big"] as? String)
             guard let cover, !cover.isEmpty, URL(string: cover)?.scheme == "https" else { return nil }
-            return cover
+            return (cover, normalized(candidate["title"] as? String ?? "") == wanted, normalized(row["title"] as? String ?? ""))
         }
-        let distinct = Set(matches)
-        return distinct.count == 1 ? distinct.first : nil
+        func only(_ rows: [(cover: String, exact: Bool, title: String)]) -> String? {
+            let distinct = Set(rows.map(\.cover))
+            return distinct.count == 1 ? distinct.first : nil
+        }
+        let exact = matches.filter(\.exact)
+        let candidates = exact.isEmpty ? matches : exact
+        // Same-named releases by one artist can have different covers; only the song tells them apart.
+        return only(candidates) ?? only(candidates.filter { !track.isEmpty && $0.title == normalized(track) })
+    }
+
+    /// Apple Music names releases "Title - Single" or "Title - EP"; Deezer uses just "Title".
+    nonisolated static func withoutReleaseSuffix(_ album: String) -> String {
+        for suffix in [" - Single", " - EP"] where album.count > suffix.count && album.lowercased().hasSuffix(suffix.lowercased()) {
+            return String(album.dropLast(suffix.count))
+        }
+        return album
     }
 
     /// Clear persisted cache.

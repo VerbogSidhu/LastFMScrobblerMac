@@ -7,3 +7,7 @@ xcuserdata/
 DerivedData/
 .DS_Store
 .hermes/desktop-attachments/
+# Discord Social SDK: licensed download, must not be redistributed. See scripts/setup-discord-sdk.sh
+/Vendor/discord_social_sdk/
+discord_social_sdk/
+DiscordSocialSdk-*.zip

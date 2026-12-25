@@ -12,6 +12,7 @@ A native macOS app that scrobbles Apple Music to Last.fm and shows your recent p
 - Browses recent plays, top artists, top albums, listening statistics, and reports. These come from plays recorded on this Mac, so they work offline and can be lower than your Last.fm profile.
 - Supports manual scrobbles and shareable listening cards. Open any track on Last.fm to love it there.
 - Runs in the Dock or menu bar, with configurable accents and launch at login.
+- Optionally shows the current track on your Discord profile (needs the Discord Social SDK at build time).
 - Stores the API secret and authorized session in macOS Keychain.
 
 ## Requirements
@@ -37,6 +38,20 @@ The build script defaults to an optimized release build for the Mac's current ar
 Copy `.build/LastFM.app` into Applications, then open it. A raw `swift build` executable is not a complete app bundle and does not include the Automation permission description or app icon.
 
 The default package is ad-hoc signed for local testing. It is not notarized. See the [release checklist](docs/release-v1.00.md) for distribution requirements and build options.
+
+### Discord Social SDK (optional)
+
+Discord Rich Presence uses the [Discord Social SDK](https://docs.discord.com/developers/discord-social-sdk/getting-started/using-c++), which may not be redistributed, so it is not in this repository. The app builds and runs without it. To include it, download the C++ SDK from your application's page in the Discord Developer Portal, then run:
+
+```sh
+./scripts/setup-discord-sdk.sh ~/Downloads/discord_social_sdk
+```
+
+This copies the macOS library and header into `Vendor/discord_social_sdk`, which git ignores. Builds then embed the library in the app and its ZIP. Use `LASTFM_DISCORD_SDK=0 ./scripts/build-app.sh` for a build without it.
+
+In the app, open Settings → Discord, enter your Discord application ID, and turn it on.
+
+Tracks with a bundled cover (Push by Jane Remover; every track on status update music by leroy) use that image instead of the online lookup. Discord can only load public https images, so the covers are served from this repository's public raw GitHub addresses.
 
 ## First launch
 

@@ -5,6 +5,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
     case scrobbler = "Scrobbler"
     case lyrics = "Lyrics"
     case appearance = "Appearance"
+    case discord = "Discord"
     case advanced = "Advanced"
     case about = "About"
 
@@ -16,6 +17,7 @@ enum SettingsTab: String, CaseIterable, Identifiable {
         case .scrobbler: return "waveform"
         case .lyrics: return "quote.bubble"
         case .appearance: return "paintbrush"
+        case .discord: return "bubble.left.and.bubble.right"
         case .advanced: return "gearshape.2"
         case .about: return "info.circle"
         }
@@ -106,6 +108,8 @@ struct SettingsContainer: View {
                     LyricsSettingsView()
                 case .appearance:
                     AppearanceSettingsView()
+                case .discord:
+                    DiscordSettingsView(discord: appState.discordPresence)
                 case .advanced:
                     AdvancedSettingsView()
                 case .about:

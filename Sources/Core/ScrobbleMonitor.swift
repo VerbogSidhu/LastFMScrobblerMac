@@ -41,6 +41,8 @@ final class ScrobbleMonitor: ObservableObject {
     @Published private(set) var lastError: String?
     @Published private(set) var scrobbleLog: [ScrobbleLogEntry] = []
     @Published private(set) var debugLog: [String] = []
+    /// When `currentPosition` was read; Discord needs it to work out when the track started.
+    private(set) var positionSampledAt = Date()
     weak var statsManager: ScrobbleStatsManager?
 
     struct ScrobbleLogEntry: Identifiable {
@@ -294,6 +296,7 @@ final class ScrobbleMonitor: ObservableObject {
             requestArtwork(info)
         }
         update(\.currentTrackName, info.name); update(\.currentArtist, info.artist); update(\.currentAlbumName, info.album)
+        positionSampledAt = now
         update(\.currentPosition, info.playerPosition); update(\.currentDuration, info.duration)
         update(\.accumulatedSeconds, playback.listened)
         update(\.scrobbleThresholdSeconds, threshold(for: info.duration))
@@ -445,7 +448,7 @@ final class ScrobbleMonitor: ObservableObject {
     func nextTrack() { control { $0.nextTrack() } }
     func previousTrack() { control { $0.previousTrack() } }
     func seekTo(position: Double) {
-        playback.seek(); currentPosition = max(0, Int(position))
+        playback.seek(); positionSampledAt = Date(); currentPosition = max(0, Int(position))
         control { $0.setPlayerPosition(position) }
     }
     func setVolume(_ volume: Int) { soundVolume = max(0, min(100, volume)); control { $0.setSoundVolume(volume) } }

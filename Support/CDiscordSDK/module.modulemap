@@ -1,0 +1,5 @@
+module CDiscordSDK [system] {
+    header "../../Vendor/discord_social_sdk/include/cdiscord.h"
+    link "discord_partner_sdk"
+    export *
+}

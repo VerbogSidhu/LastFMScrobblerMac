@@ -5,6 +5,7 @@
 - Artwork is looked up (Deezer) only for rows on screen, deduplicated and rate-limited; the lists never wait for it.
 
 - The sidebar avatar can be set by clicking it, its right-click menu, or dropping an image on it (Last.fm no longer provides a profile photo); the picture is a resized copy kept per account on this Mac.
+- Optional Discord Rich Presence for the current track, in builds made with a local copy of the Discord Social SDK. Off by default.
 - Correct top-artist and top-album period results, including empty periods and refreshes.
 - Native Library and Playback menus with discoverable shortcuts; Settings opens with ⌘, and closes with Escape.
 - Artist and album cards work as native buttons. Playback controls, volume, settings, and the seek control have clearer accessibility labels.

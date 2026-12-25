@@ -30,12 +30,25 @@ cp -X Info.plist "$bundle/Contents/Info.plist"
 cp -X Resources/LastFM.icns "$bundle/Contents/Resources/LastFM.icns"
 cp -X LICENSE "$bundle/Contents/Resources/LICENSE"
 cp -X docs/privacy.md "$bundle/Contents/Resources/privacy.md"
+discord_description='not included'
+if [[ "$LASTFM_DISCORD_SDK" == 1 ]]; then
+    mkdir -p "$bundle/Contents/Frameworks"
+    cp -X "$discord_library" "$bundle/Contents/Frameworks/"
+    cp -X "$discord_sdk/License-Notices.txt" "$bundle/Contents/Resources/DiscordSocialSDK-License-Notices.txt"
+    discord_description='included'
+fi
 /usr/bin/xattr -cr "$bundle"
 
 signing_description='Ad-hoc signed local build; not notarized'
+embedded_library="$bundle/Contents/Frameworks/${discord_library:t}"
 if [[ "$signing_identity" == - ]]; then
+    if [[ -f "$embedded_library" ]]; then /usr/bin/codesign --force --sign - "$embedded_library"; fi
     /usr/bin/codesign --force --sign - "$bundle"
 else
+    # Hardened runtime only loads libraries signed by the same team, so replace Discord's signature.
+    if [[ -f "$embedded_library" ]]; then
+        /usr/bin/codesign --force --sign "$signing_identity" --options runtime --timestamp "$embedded_library"
+    fi
     /usr/bin/codesign --force --sign "$signing_identity" --options runtime --timestamp --entitlements scripts/LastFM.entitlements "$bundle"
     signing_description='Identity signed; notarization must be completed separately'
 fi
@@ -57,6 +70,7 @@ if [[ "$configuration" != release ]]; then artifact+="-$configuration"; fi
     print "Architectures: $architectures"
     print "Signing: $signing_description"
     print "SDK: $SDKROOT"
+    print "Discord Social SDK: $discord_description"
     print "Compiler: $lastfm_swift"
     "$lastfm_swift" --version
     print "Archive: $artifact.zip"

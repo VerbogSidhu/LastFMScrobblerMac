@@ -12,4 +12,13 @@ lastfm_swift="$(/usr/bin/xcrun --find swift)"
 # Keep compiler and package caches local to this checkout.
 export CLANG_MODULE_CACHE_PATH="${CLANG_MODULE_CACHE_PATH:-$PWD/.build/ModuleCache}"
 export SWIFTPM_MODULECACHE_OVERRIDE="${SWIFTPM_MODULECACHE_OVERRIDE:-$PWD/.build/ModuleCache}"
+# The Discord Social SDK is optional and never committed. SwiftPM caches the evaluated manifest per
+# environment, so stating the choice here also makes it notice when the SDK is added or removed.
+discord_sdk="$PWD/Vendor/discord_social_sdk"
+discord_library="$discord_sdk/lib/release/libdiscord_partner_sdk.dylib"
+if [[ "${LASTFM_DISCORD_SDK:-1}" != 0 && -f "$discord_library" ]]; then
+    export LASTFM_DISCORD_SDK=1
+else
+    export LASTFM_DISCORD_SDK=0
+fi
 lastfm_build_options=(--build-system native --cache-path "$PWD/.build/swiftpm-cache")
