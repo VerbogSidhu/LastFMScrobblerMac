@@ -41,10 +41,11 @@ final class OverlayPanel: NSPanel {
 @MainActor
 final class PanelController {
     /// Room for the widest card plus its shadow margin; everything outside the card is
-    /// see-through and lets clicks reach the windows below.
+    /// see-through and lets clicks reach the windows below. Tall enough for a four-line
+    /// lyric, the next line, and the footnote.
     static let size = NSSize(
         width: OverlayMetrics.maxTextWidth + 2 * OverlayMetrics.horizontalPadding + 2 * OverlayMetrics.margin + 8,
-        height: 200
+        height: 300
     )
     /// Same spot as the original card: about 10pt under the menu bar and 14pt from the right edge.
     private static let defaultInset = CGPoint(x: 6, y: 2)

@@ -15,6 +15,8 @@ struct OverlayView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let spacing: CGFloat = 4
+    /// A long line wraps instead of being cut off; four lines is the most a card holds.
+    static let maxLinesPerRow = 4
     /// The upcoming line is drawn at full size and scaled down, so when it becomes the
     /// current line it grows smoothly into place (like Apple Music's lyrics view)
     /// instead of swapping fonts.
@@ -129,7 +131,7 @@ struct OverlayView: View {
         let widths = rows.map { row -> CGFloat in
             guard let text = row.text else { return dotsWidth }
             let scale = row.isCurrent ? 1 : Self.nextScale
-            return TextFit.fittedWidth(text, font: font, maxWidth: maxWidth / scale, maxLines: 2) * scale
+            return TextFit.fittedWidth(text, font: font, maxWidth: maxWidth / scale, maxLines: Self.maxLinesPerRow) * scale
         }
         var footnoteWidth: CGFloat = 0
         let footnoteFont = NSFont.systemFont(ofSize: 10, weight: .medium)
@@ -162,7 +164,7 @@ struct OverlayView: View {
         let layoutWidth = width / scale
         let height: CGFloat = {
             guard let text = row.text else { return TextFit.lineHeight(font) }
-            return TextFit.height(text, font: font, width: layoutWidth, maxLines: 2)
+            return TextFit.height(text, font: font, width: layoutWidth, maxLines: Self.maxLinesPerRow)
         }()
 
         return Group {
@@ -170,7 +172,7 @@ struct OverlayView: View {
                 Text(text)
                     .font(.system(size: font.pointSize, weight: .bold))
                     .multilineTextAlignment(.trailing)
-                    .lineLimit(2)
+                    .lineLimit(Self.maxLinesPerRow)
                     .truncationMode(.tail)
                     .fixedSize(horizontal: false, vertical: true)
             } else {
@@ -301,7 +303,7 @@ private struct CardChrome: ViewModifier {
 
 /// Sizes shared by the card and its panel.
 enum OverlayMetrics {
-    /// Longest a line gets before it wraps onto a second line.
+    /// Longest a line gets before it wraps onto more lines.
     static let maxTextWidth: CGFloat = 380
     static let horizontalPadding: CGFloat = 16
     static let verticalPadding: CGFloat = 10
@@ -321,7 +323,7 @@ enum TextFit {
 
     /// One line: its own width, up to `maxWidth`.
     /// Wrapped: the narrowest width that keeps the same number of lines, so a long
-    /// lyric splits into two even lines instead of one long line and a short leftover.
+    /// lyric splits into even lines instead of one long line and a short leftover.
     /// Measurements are cached: the card asks for the same lines many times while it
     /// animates, and TextKit measuring on every redraw is what made frames drop.
     private static var widthCache: [String: CGFloat] = [:]
